@@ -29,7 +29,7 @@ def main():
         confirmed_example=dict(track_id='V2C-L00368',class_name='van',source_score=van['score'],real_observations=24,geometry_source='LiDAR'),
         known_issues=[dict(track_id='V2C-L00360',frame_index=662,issue='Camera review shows parked van/fleet geometry on the left labelled bus; subtype and extent require review.'),
                       dict(issue='Some automatically detected boxes are oversized; no human ground truth available for precision/recall or 3D IoU accuracy.')],
-        live_viewer=dict(url='http://localhost:3300/',frame_index=662,selected_track_id='V2C-L00368',
+        live_viewer=dict(url='http://localhost:3400/',frame_index=662,selected_track_id='V2C-L00368',
             sources_checked=sources,continuous_playback_observed_frames=[662,785],score_filter=.5,screenshot=screenshot.name))
     save(OUT/'quality_review.json',quality)
     page=(OUT/'index.html').read_text(encoding='utf-8')

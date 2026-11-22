@@ -6,7 +6,7 @@ import { boxRotation, projectBoxEdges, projectPoint, projectionMatrix } from "..
 import { ROLE_COLORS } from "../lib/labels";
 import { BUCKETS, IN_BOX_COLOR, bucket, palette, scalar } from "../lib/pointColor";
 import type { Box, Instance } from "../lib/types";
-import { confirmTrack, currentBoxes, editState, registerCamera, revertTrack, select, setView, trackActionState, useI18n, useStudio } from "../store";
+import { confirmTrack, currentBoxes, editState, ensureCameraImage, registerCamera, revertTrack, select, setView, trackActionState, useI18n, useStudio } from "../store";
 import PointLegend from "../components/PointLegend";
 
 type ViewT = { k: number; x: number; y: number };
@@ -37,6 +37,9 @@ export default function CameraView() {
 
   // The camera frame arrives with the LiDAR frame (store), already decoded: both change together.
   useEffect(() => registerCamera(), []);
+  useEffect(() => {
+    if (available) ensureCameraImage();
+  }, [s.data.frame, s.data.loading, s.data.image, available]);
   useEffect(() => {
     const c = photo.current;
     const image = s.data.image;

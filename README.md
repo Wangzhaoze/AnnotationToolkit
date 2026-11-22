@@ -14,11 +14,20 @@
 </div>
 
 </bn>
-Radar Annotation Toolkit is a web-based annotation and automation workspace for multi-sensor perception data. It currently focuses on LiDAR-centric 3D bounding box annotation, model-assisted 3D object detection, and worker-side tracking.
+Radar Annotation Toolkit is a web-based annotation and automation workspace for multi-sensor perception data. It focuses on fast hybrid 3D bounding box annotation: model-assisted 3D detection and LiDAR tracking label every frame, camera-assisted review flags likely false positives, misses and misfits, and **Annotation Studio** turns those flags into a queue that a reviewer fixes object by object.
 
 
 ## GUI Overview
-![Radar Annotation Toolkit UI](docs/images/Screenshot_2026-04-28_155513.png)
+
+Annotation Studio runs on two synchronized ports, one per monitor.
+
+**:3400 · view** — LiDAR 3D, bird's-eye view, camera with projected boxes and SAM3 masks, radar, timeline. The open object is white, its LiDAR returns are highlighted, every other object is faded.
+
+![Annotation Studio, view port](docs/images/studio-view.jpg)
+
+**:3401 · edit** — issue queue, track panel (class / range / actions / merge / geometry), three-view box editor, camera and inspector with the camera evidence. ✓ saves the object, then *Issue done* closes its issue.
+
+![Annotation Studio, edit port](docs/images/studio-edit.jpg)
 
 
 ## 1. Build And Launch
@@ -41,7 +50,7 @@ To rebuild only one service:
 
 ```bash
 docker compose build api
-docker compose build web
+docker compose build studio studio-edit
 docker compose build worker-base
 ```
 
@@ -55,9 +64,9 @@ If your checkpoints live somewhere else, override `WORKER_CKPT_ROOT` in your she
 
 Open the toolkit:
 
-- Annotation Studio (new review/editing UI), two synchronized ports: http://localhost:3400 (view: 3D / BEV /
-  camera) and http://localhost:3401 (edit: queue / track / three-view / inspector)
-- Web UI (original, kept as backup): http://localhost:3300
+- Annotation Studio, two synchronized ports: http://localhost:3400 (view: 3D / BEV / camera / radar) and
+  http://localhost:3401 (edit: queue / track / three-view / inspector). Open one per monitor; either
+  port can show any panel (Layout menu).
 - API: http://localhost:8000
 - Worker Base: http://localhost:8010
 
@@ -77,8 +86,8 @@ made under older calibration/point timing have a different sequence identity.
 
 For a reproducible example, load RaDelft / Scene6 and inspect LiDAR index 610
 (the timeline shows frame 611 because it counts from one). The sample project is
-`storage/projects/RaDelft-Scene6-v4`; exported results are in
-`reports/radelft_scene6_v4`. Run `python scripts/radelft_v4_demo.py --frame 610`
+`storage/projects/RaDelft-Scene6-v4`; exported results are written to
+`reports/radelft_scene6_v4` (generated locally, not versioned). Run `python scripts/radelft_v4_demo.py --frame 610`
 after opening/loading the sequence to reproduce the real PV-RCNN inference and
 camera overlay. Detections are proposals, not reviewed ground truth.
 
@@ -107,21 +116,22 @@ and past/future propagation against the actual LiDAR points. Its fixed scene map
 preserves vertical motion and is not surveyed geodetic ground truth.
 
 Open `annotation_v1/tracking/Scene6/lidar_only_v1/index.html` for the full-scene
-comparison video, track summary, provenance and validation. In Show, use
-**3D annotation layer** to switch between the current tracked annotations and
-original detections. Track colors are stable; S/D/? means static/dynamic/uncertain,
-and starred/dashed camera boxes are generated fills. Tracking publishes a complete
-new layer through `active_layer.json`; raw frame JSON remains intact. Manual box
-edits are saved to the active layer and protected from the next automatic run.
+comparison video, track summary, provenance and validation. Tracking publishes a
+complete new layer through `active_layer.json`; raw frame JSON remains intact. The
+Studio top bar shows the layer it writes to; manual box edits go to a child layer and
+are protected from the next automatic run.
 Use the full scene for scene-wide identities; partial runs have a separate ID
 namespace and need identity review at their range boundaries.
 
 ### Annotation Studio
 
-`apps/studio` is a new frontend for fast hybrid annotation review (React + TypeScript +
-three.js, dockable panels). It talks to the same API through `/api` (nginx in the `studio`
-container) and adds `/studio/*` endpoints in `services/api/app/routers/studio.py`.
+`apps/studio` is the toolkit's user interface (React + TypeScript + three.js, dockable
+panels). It talks to the API through `/api` (nginx in the `studio` / `studio-edit`
+containers); its review and editing endpoints are `/studio/*` in
+`services/api/app/routers/studio.py`.
 
+- **Project & dataset**: click the breadcrumb in the top bar (or start without a loaded
+  dataset) to open or create a project folder and load a dataset scene.
 - **Problem queue**: camera-review issues grouped per track / missing-object group, plus
   LiDAR-only consistency checks (short tracks, unsupported fills, heading flips, fragmented
   tracks, class flicker), ranked by priority with frame ranges.
@@ -151,7 +161,8 @@ container) and adds `/studio/*` endpoints in `services/api/app/routers/studio.py
   that does not answer is waited for 700 ms). Each port / window keeps its own layout; the
   defaults come from `STUDIO_NAME` / `STUDIO_PRESET` / `STUDIO_PEERS` in `docker-compose.yml`.
   The "Windows" menu opens the other port (on the other monitor when Chrome's window-management
-  permission is granted) or more windows on this port (`?win=<name>&preset=...`).
+  permission is granted) or more windows on this port (`?win=<name>&preset=...`). `?sync=off`
+  opens a standalone window that neither follows nor moves the others (demos, screenshots).
 - **Playback**: camera frames are fetched and decoded together with the LiDAR frame and
   prefetched ahead, so both views change together; SAM3 masks are shown only while paused.
 - **Safety**: edits go to the camera-review child layer (parent layers never change); every
@@ -192,21 +203,21 @@ docker compose restart worker-base
 
 ## 3. System Components
 
-### 3.1 Web
+### 3.1 Annotation Studio
 
-The Web service is the browser-facing annotation interface under `apps/web`.
+The Studio is the browser-facing annotation interface under `apps/studio`, served by the
+`studio` (:3400) and `studio-edit` (:3401) containers.
 
 It is responsible for:
 
-- Dataset and scene selection
-- LiDAR point cloud visualization
-- Camera and radar preview panels
-- Manual 3D bounding box editing
-- Auto-label task controls
-- Tracking task controls
-- Annotation filtering, layer switching, and interactive review
+- Project and dataset selection
+- LiDAR 3D / bird's-eye, camera (projected boxes, SAM3 masks, LiDAR overlay) and radar views
+- The issue queue from camera review and LiDAR track checks
+- Object-level 3D box editing (three-view editor, gizmo, keyboard), static objects, merges
+- Detection, auto-labelling and tracking job controls
+- Undoable history and synchronization of all open windows / ports
 
-The Web service talks only to the API. It does not access datasets, model weights, or worker internals directly.
+The Studio talks only to the API. It does not access datasets, model weights, or worker internals directly.
 
 ### 3.2 API
 

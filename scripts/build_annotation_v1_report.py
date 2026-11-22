@@ -92,7 +92,7 @@ gps_time_ref与ROS header相差约18.001s是另一个参考域的观测值，不
 
 ## 使用与版本约定
 
-打开http://localhost:3300/，当前项目为RaDelft annotation_v1。也可用start_toolbox.ps1从本目录的代码快照启动并打开本项目。
+打开http://localhost:3400/，当前项目为RaDelft annotation_v1。也可用start_toolbox.ps1从本目录的代码快照启动并打开本项目。
 Toolbox时间轴从1开始计数，文件索引从0开始；例如索引610在界面显示611/2793。
 `exports/Scene6/lidar_detections.jsonl`为本次自动候选冻结导出，人工编辑后要重新导出，不能把旧导出当最新主副本。
 校验清单记录本次初始快照；后续人工标注、UI状态或缓存变化会产生正常差异，建议审核完成再发布下一版本。
@@ -126,7 +126,7 @@ Full body/IMU/LiDAR SE3 is not certified. The official flat odometry is not subs
 <p>800条协方差和150条yaw角速度曾以字符串序列化；转为数值后均有限。原始JSON原样保留，未把字符串等同传感器丢失。</p><p><a href="audit/audit.json">详细数值</a> · <a href="audit/quality_flags_by_lidar.csv">2793帧质量标记CSV</a> · <a href="audit/official_pose_at_lidar.npz">按LiDAR采样的官方平面位姿</a> · <a href="audit/deskewed_icp_pairs.json">所有47组配准与质量</a> · <a href="../../README.zh-CN.md">版本说明</a></p></html>'''
     (TARGET/'odometry/Scene6/index.html').write_text(odopage,encoding='utf-8')
     page=f'''<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RaDelft annotation_v1</title><style>{style}</style><h1>RaDelft annotation_v1</h1><p>2026-11-20 · 当前已下载Scene6 · 下一步可做相机/LiDAR融合、人工审核及track ID。</p>
-<div class="card"><b>全帧检测完成：2793 / 2793</b><p>保存{coverage['total_boxes']}个自动3D候选框；零检测帧{len(coverage['zero_detection_frames'])}。PV-RCNN KITTI，阈值0.3，沿用v4静态标定及逐点运动补偿。track_id保留null。当前为待审核候选，不代表所有物体均已正确标注。模型输入范围x [0,70.4]m、y ±40m、z [-3,1]m，属于前方检测，360°目标尚未覆盖。</p><p><a href="http://localhost:3300/">实际Toolbox</a> · <a href="annotations/Scene6_index.json">覆盖与类别统计</a> · <a href="exports/Scene6/lidar_detections.jsonl">全帧JSONL导出</a> · <a href="README.zh-CN.md">目录与使用说明</a> · <a href="ANNOTATION_SCHEMA.md">标注坐标/字段约定</a></p></div>
+<div class="card"><b>全帧检测完成：2793 / 2793</b><p>保存{coverage['total_boxes']}个自动3D候选框；零检测帧{len(coverage['zero_detection_frames'])}。PV-RCNN KITTI，阈值0.3，沿用v4静态标定及逐点运动补偿。track_id保留null。当前为待审核候选，不代表所有物体均已正确标注。模型输入范围x [0,70.4]m、y ±40m、z [-3,1]m，属于前方检测，360°目标尚未覆盖。</p><p><a href="http://localhost:3400/">实际Toolbox</a> · <a href="annotations/Scene6_index.json">覆盖与类别统计</a> · <a href="exports/Scene6/lidar_detections.jsonl">全帧JSONL导出</a> · <a href="README.zh-CN.md">目录与使用说明</a> · <a href="ANNOTATION_SCHEMA.md">标注坐标/字段约定</a></p></div>
 <img src="reports/annotation_v1/coverage_and_navigation.png"><div class="card"><h2>官方里程计质量</h2><p>约100Hz，时间连续；为平面utm→an_device导航，z/roll/pitch为零。92.56%定位记录标为RTK_INTEGER，约20.8秒定位降级。22组留出0.5秒LiDAR对的XY一致性P95约{translation['p95']*100:.2f}cm，yaw分量P95约{heading['p95']:.3f}°；不等于绝对精度。</p><p><a href="odometry/Scene6/index.html">里程计完整检查与图</a> · <a href="odometry/Scene6/audit/quality_flags_by_lidar.csv">逐帧导航质量标记</a></p></div>
 <div class="card"><h2>代码、模型和标定</h2><p><a href="calibration/Scene6/calibration.json">接受的v4完整参数</a> · <a href="models/model_manifest.json">模型来源/参数</a> · <a href="reports/ADDataViewer/calibration/radelft_scene6_camera_lidar_v4/index.html">校准研究报告</a> · <a href="reports/Toolbox/radelft_scene6_v4/continuous_0580_0679/index.html">100连续帧视频/滑块</a> · <a href="code/RadarAnnotationToolkit/scripts/audit_radelft_odometry.py">本次检查代码</a></p><p>本目录本身是实际Toolbox项目；后续修改写入annotations。模型、缓存、关键代码和导航原始JSON集中管理。原始Scene6通过../Scene6相对路径索引引用，未复制庞大的原始传感器数据。</p></div>
 <p><a href="manifests/runtime_verification.json">实际软件路径核对</a> · <a href="manifests/initial_sha256.json">初始文件校验清单</a> · <a href="data_index/sources.json">原始数据引用</a></p><p class="note">轨迹检查仍没有测量真值；本轮没有部署新的里程计或外参。人工审核后的标注与跟踪结果应形成后续版本。</p></html>'''
@@ -143,7 +143,7 @@ try {
         try { Invoke-RestMethod http://127.0.0.1:8000/health | Out-Null; break } catch { Start-Sleep -Seconds 1 }
     }
     Invoke-RestMethod -Method Post http://127.0.0.1:8000/projects/open -ContentType application/json -Body '{"root_path":"/annotation-v1"}' | Out-Null
-    Write-Output 'RaDelft annotation_v1 is ready at http://localhost:3300/'
+    Write-Output 'RaDelft annotation_v1 is ready at http://localhost:3400/'
 } finally { Pop-Location }
 '''
     (TARGET/'start_toolbox.ps1').write_text(starter,encoding='utf-8-sig')

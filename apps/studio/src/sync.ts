@@ -12,6 +12,8 @@ const clean = (v: string) => v.replace(/[^\w-]/g, "").slice(0, 24);
 export const WINDOW_NAME = clean(params.get("win") || CONFIG.name || location.port || "main") || "main";
 /** Layout for a window without a saved layout: ``?preset=``, else the port's default. */
 export const WINDOW_PRESET = params.get("preset") || CONFIG.preset;
+/** ``?sync=off``: a standalone window that neither follows nor moves the others (demos, screenshots). */
+export const SYNC_OFF = params.get("sync") === "off";
 
 export type SyncMessage =
   | { t: "hello"; from: string }
@@ -117,7 +119,7 @@ function connect() {
 
 export function startSync(h: Handlers) {
   handlers = h;
-  if (typeof WebSocket === "undefined") {
+  if (SYNC_OFF || typeof WebSocket === "undefined") {
     joined(null);
     return;
   }

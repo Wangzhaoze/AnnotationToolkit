@@ -6,6 +6,7 @@ import {
 } from "lucide-react";
 import CommandPalette from "./CommandPalette";
 import ErrorBoundary from "./ErrorBoundary";
+import ProjectSetup from "./components/ProjectSetup";
 import { LAYOUT_KEY, PANELS, applyPreset, isPreset, openPanel } from "./layout";
 import { SHORTCUTS, installShortcuts } from "./shortcuts";
 import { className, issueName } from "./lib/labels";
@@ -44,6 +45,7 @@ export default function App() {
   const [help, setHelp] = useState(false);
   const [layoutMenu, setLayoutMenu] = useState(false);
   const [windowMenu, setWindowMenu] = useState(false);
+  const [setup, setSetup] = useState(false);
   const [openIds, setOpenIds] = useState<string[]>([]);
 
   useEffect(() => { void init(); }, []);
@@ -105,6 +107,17 @@ export default function App() {
   const rail = useMemo(() => ["cases", "tracks", "history", "automation", "viewport", "bev", "camera", "editor", "inspector", "radar"], []);
 
   if (s.status === "error") {
+    if (s.needsProject) {
+      return (
+        <div className="loading-screen">
+          <div className="sheet">
+            <h3>{t("setup.title")}</h3>
+            <p className="muted" style={{ marginTop: 0 }}>{t("app.noSequence")}</p>
+            <ProjectSetup />
+          </div>
+        </div>
+      );
+    }
     return (
       <div className="loading-screen">
         <div className="col" style={{ alignItems: "center", maxWidth: 520, textAlign: "center" }}>
@@ -121,7 +134,7 @@ export default function App() {
     <div className="app">
       <header className="topbar">
         <div className="brand"><span className="brand-mark"><Box size={14} /></span> Annotation Studio</div>
-        <div className="crumb">
+        <div className="crumb click" role="button" tabIndex={0} title={t("setup.open")} onClick={() => setSetup(true)}>
           {s.session ? (
             <>
               <span>RaDelft</span><ChevronRight size={12} /><b>{s.session.sequence.name}</b><ChevronRight size={12} />
@@ -232,6 +245,14 @@ export default function App() {
       </footer>
 
       {palette ? <CommandPalette api={api} onClose={() => setPalette(false)} onHelp={() => setHelp(true)} /> : null}
+      {setup ? (
+        <div className="modal-backdrop" onClick={() => setSetup(false)}>
+          <div className="sheet" onClick={(e) => e.stopPropagation()}>
+            <h3>{t("setup.title")}</h3>
+            <ProjectSetup onDone={() => setSetup(false)} />
+          </div>
+        </div>
+      ) : null}
       {help ? (
         <div className="modal-backdrop" onClick={() => setHelp(false)}>
           <div className="sheet" onClick={(e) => e.stopPropagation()}>

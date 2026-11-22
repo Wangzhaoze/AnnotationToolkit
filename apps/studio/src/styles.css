@@ -331,3 +331,14 @@ select.input { padding-right: 4px; }
 .list-item.resolved { background: rgba(34, 197, 94, .07); }
 .list-item.resolved .title .mono { color: var(--muted); }
 .static-fill { display: flex; flex-direction: column; gap: 2px; padding: 6px 8px; border-radius: 8px; background: rgba(255, 176, 32, .08); font-size: 11.5px; }
+
+/* ------------------------------------------------- project / dataset setup */
+.setup { display: flex; flex-direction: column; gap: 14px; }
+.setup section { display: flex; flex-direction: column; gap: 2px; }
+.setup h4 { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.setup select { height: 28px; min-width: 160px; }
+.setup-browser { max-height: 220px; overflow: auto; margin-top: 6px; border: 1px solid var(--border); border-radius: 8px; }
+.setup-browser .list-item { display: flex; align-items: center; gap: 6px; padding: 5px 10px; }
+.setup-error { color: var(--danger); font-size: 12px; white-space: pre-wrap; }
+.crumb.click { cursor: pointer; border-radius: 6px; padding: 2px 6px; }
+.crumb.click:hover { background: var(--panel-2); }

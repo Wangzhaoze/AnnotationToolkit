@@ -7,19 +7,6 @@ x-build-proxy-args: &build_proxy_args
   no_proxy: ${no_proxy:-}
 
 services:
-  web:
-    build:
-      context: .
-      dockerfile: apps/web/Dockerfile
-      args: *build_proxy_args
-    environment:
-      VITE_API_URL: http://localhost:8000
-    ports:
-      - "3300:3000"
-    restart: unless-stopped
-    depends_on:
-      - api
-
   # Annotation Studio runs on two ports by default, one per monitor: :3400 shows the
   # scene (3D / BEV / camera), :3401 the editing panels. Both stay in sync through the API.
   studio:

@@ -27,14 +27,14 @@ logger = logging.getLogger("radar-annotation-toolkit.api")
 
 cors_origins = [
     origin.strip()
-    for origin in os.getenv("CORS_ORIGINS", "http://localhost:3300,http://127.0.0.1:3300,http://localhost:3400,http://127.0.0.1:3400").split(",")
+    for origin in os.getenv("CORS_ORIGINS", ",".join(f"http://{host}:{port}" for port in (3400, 3401, 3402) for host in ("localhost", "127.0.0.1"))).split(",")
     if origin.strip()
 ]
 
 app = FastAPI(title="Radar Annotation Toolkit API", version="0.1.0")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=cors_origins or ["http://localhost:3300"],
+    allow_origins=cors_origins or ["http://localhost:3400"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

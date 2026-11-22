@@ -132,7 +132,7 @@ def main():
     page=f'''<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RaDelft 连续 100 帧 3D 框</title>
 <style>body{{max-width:1440px;margin:auto;padding:24px;background:#0b1420;color:#e1ebf5;font:16px/1.8 system-ui,"Microsoft YaHei",sans-serif}}a{{color:#83dcf1}}video,img{{width:100%;height:auto}}.card{{background:#172539;border:1px solid #354b64;padding:20px;margin:22px 0;border-radius:12px}}input{{width:100%}}button{{padding:8px 18px;background:#243c56;color:white;border:1px solid #6795b6;border-radius:8px;margin-right:10px}}code{{color:#9bddeb}}</style>
 <h1>Scene6 · 连续 {len(rows)} 帧</h1><p>LiDAR 索引 {args.start}–{args.end}，工具箱时间轴显示 {args.start+1}–{args.end+1} / 2793。沿用 v4 与相机时间对齐；逐帧独立检测，未做跟踪、插帧或平滑，保留抖动、漏检、误检。相机取每个 LiDAR 时刻最近图像，因此原速为约10Hz，并非完整30Hz相机流。</p>
-<p><a href="http://localhost:3300/">实际工具箱</a> · <a href="sequence_predictions.json">全部帧3D框、角点、投影参数</a> · <a href="job_completed.json">检测任务</a> · <a href="../index.html">单帧接入报告</a></p>
+<p><a href="http://localhost:3400/">实际工具箱</a> · <a href="sequence_predictions.json">全部帧3D框、角点、投影参数</a> · <a href="job_completed.json">检测任务</a> · <a href="../index.html">单帧接入报告</a></p>
 <div class="card"><h2>原速 · 10 秒</h2><video controls preload="metadata" poster="frames/000610.jpg" src="{full_path.name}"></video></div>
 <div class="card"><h2>原图/投影对照与放大 · 半速20秒</h2><video controls preload="metadata" poster="review_0610.jpg" src="{review_path.name}"></video></div>
 <div class="card"><h2>逐帧检查</h2><p id="label"></p><input id="slider" type="range" min="{args.start}" max="{args.end}" step="1" value="610"><button id="prev">上一帧</button><button id="next">下一帧</button><img id="frame" src="frames/000610.jpg"></div>

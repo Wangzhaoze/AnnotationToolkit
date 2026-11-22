@@ -5,6 +5,12 @@ import type {
 
 export const API = "/api";
 
+export type FsEntry = { name: string; path: string; is_dir: boolean; is_file: boolean };
+export type DatasetCatalog = {
+  default_dataset_id?: string; default_scene_id?: string;
+  datasets: { id: string; name: string; scenes: { id: string; name: string; available: boolean; reason?: string | null }[] }[];
+};
+
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
     super(message);
@@ -34,6 +40,12 @@ const post = <T>(path: string, body?: unknown) => request<T>(path, { method: "PO
 
 export const api = {
   currentProject: () => request<any>("/projects/current"),
+  projectOpen: (root_path: string) => post<unknown>("/projects/open", { root_path }),
+  projectCreate: (name: string, root_path: string) => post<unknown>("/projects/create", { name, root_path }),
+  catalog: () => request<DatasetCatalog>("/datasets/catalog"),
+  loadDataset: (dataset_id: string, scene_id: string) => post<unknown>("/projects/current/dataset/load", { dataset_id, scene_id }),
+  fsRoots: () => request<{ entries: FsEntry[] }>("/filesystem/roots"),
+  fsEntries: (path: string) => request<{ entries: FsEntry[] }>(`/filesystem/entries?path=${encodeURIComponent(path)}`),
   datasets: () => request<{ sequences: { id: string; name: string }[] }>("/datasets"),
   timeline: (sid: string) => request<{ frames: TimelineFrame[] }>(`/sequences/${sid}/timeline`),
   calibration: (sid: string, i: number) => request<Calibration>(`/sequences/${sid}/frames/${i}/calibration`),

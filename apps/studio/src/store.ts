@@ -66,6 +66,8 @@ type Snapshot = { frame: number; drafts: Record<number, Record<string, BoxEdit>>
 interface State {
   status: "loading" | "ready" | "error";
   error?: string;
+  /** No dataset is loaded in the API: the project / dataset setup is shown. */
+  needsProject: boolean;
   sid: string | null;
   session: Session | null;
   timeline: TimelineFrame[];
@@ -148,6 +150,7 @@ let loadToken = 0;
 
 export const useStudio = create<State>(() => ({
   status: "loading",
+  needsProject: false,
   sid: null,
   session: null,
   timeline: [],
@@ -235,7 +238,10 @@ startSync({
   },
   invalidate: (frames) => {
     if (frames) invalidate(frames);
-    else invalidateAnnotations();
+    else {
+      invalidateAnnotations();
+      void followSequence();
+    }
     const s = get();
     if (s.sid && (!frames || frames.includes(s.frame))) void loadFrame(s.frame);
   },
@@ -409,14 +415,18 @@ export async function init() {
     const project = await api.currentProject().catch(() => null);
     let sid: string | null = project?.project?.dataset?.loaded_sequence_id ?? null;
     if (!sid) sid = (await api.datasets()).sequences[0]?.id ?? null;
-    if (!sid) throw new Error(tr("app.noSequence"));
+    if (!sid) {
+      set({ status: "error", error: tr("app.noSequence"), needsProject: true });
+      return;
+    }
+    if (get().sid && get().sid !== sid) resetSequence();
     const [session, timeline] = await Promise.all([api.session(sid), api.timeline(sid)]);
     const poses = session.poses ? await api.poses(sid).catch(() => null) : null;
     const total = session.sequence.total_frames;
     const stored = Number(localStorage.getItem(`studio.frame.${sid}`));
     const peerFrame = get().frame;
     const frame = shared && peerFrame >= 0 && peerFrame < total ? peerFrame : Number.isFinite(stored) && stored >= 0 && stored < total ? stored : 0;
-    set({ sid, session, timeline: timeline.frames, poses, frame, status: "ready" });
+    set({ sid, session, timeline: timeline.frames, poses, frame, status: "ready", needsProject: false, error: undefined });
     await Promise.all([shared && get().overview ? Promise.resolve() : refreshAggregates(), loadFrame(frame)]);
   } catch (e) {
     set({ status: "error", error: (e as Error).message });
@@ -441,16 +451,49 @@ function cameraRequest(sid: string, i: number): Promise<ImageBitmap | null> {
 /** A camera view opened: from now on frames wait for their camera image as well. */
 export function registerCamera() {
   cameraViews += 1;
-  const s = get();
-  const f = s.data.frame;
-  if (s.sid && f >= 0 && !s.data.image) {
-    void cameraRequest(s.sid, f).then((image) => {
-      if (image && get().data.frame === f) set((st) => ({ data: { ...st.data, image } }));
-    });
-  }
+  ensureCameraImage();
   return () => {
     cameraViews -= 1;
   };
+}
+
+/** Fetch the shown frame's camera image if it was loaded before any camera view was open. */
+export function ensureCameraImage() {
+  const s = get();
+  const f = s.data.frame;
+  if (!s.sid || f < 0 || s.data.loading || s.data.image || !cameraViews) return;
+  void cameraRequest(s.sid, f).then((image) => {
+    if (image && get().data.frame === f && !get().data.image) set((st) => ({ data: { ...st.data, image } }));
+  });
+}
+
+/** Another sequence: frame caches and everything tied to the old one go. */
+function resetSequence() {
+  cache.clear();
+  lidarKeys.length = 0;
+  cameraFrames.length = 0;
+  set({
+    drafts: {}, trackEdits: {}, candidate: null, undoStack: [], redoStack: [], editSession: null, doneReady: null, selectedId: null, selectedTrack: null,
+    activeCase: null, activeIssue: null, suggestion: null, preview: null, previewOption: null, proposals: {}, trackDetail: null, cases: [], tracks: [], history: [],
+    overview: null, data: { frame: -1, boxes: [], layer: null, issues: [], calibration: null, points: null, image: null, loading: true },
+  });
+}
+
+/** After the project setup loaded a dataset: start over on it and tell the other windows. */
+export async function reloadSequence() {
+  set({ status: "loading" });
+  await init();
+  afterWrite(null);
+}
+
+/** Another window may have loaded a different dataset: follow it. */
+async function followSequence() {
+  const project = await api.currentProject().catch(() => null);
+  const sid = project?.project?.dataset?.loaded_sequence_id ?? null;
+  if (sid && sid !== get().sid) {
+    set({ status: "loading" });
+    await init();
+  }
 }
 
 function frameRequests(sid: string, i: number) {

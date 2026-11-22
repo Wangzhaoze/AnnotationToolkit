@@ -208,7 +208,7 @@ export default function Inspector() {
       <div className="panel-body">
         <DraftBar floating={false} />
         <div className="section">
-          <div className="row" style={{ marginBottom: 8 }}>
+          <div className="row" style={{ marginBottom: 8, flexWrap: "wrap", rowGap: 6 }}>
             <span style={{ width: 10, height: 10, borderRadius: 3, background: classColor(box.class_name) }} />
             <b className="mono" style={{ fontSize: 13 }}>{box.track_id ?? box.id}</b>
             <span className="chip">{className(box.class_name, lang)}</span>

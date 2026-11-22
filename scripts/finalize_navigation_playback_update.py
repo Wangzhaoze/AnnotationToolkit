@@ -40,7 +40,7 @@ def main():
 <div class="card"><p>帧信息接口中位耗时：<b>{before_ms:.1f}ms → {after_ms:.1f}ms</b>。实际浏览器顺序播放：{final['last_loaded_frame']-final.get('start_frame',0)}帧 / {final['seconds']:.3f}秒，约<b>{final['fps']:.2f}fps</b>。读取实际已加载帧属性核对，不只看请求中的时间轴数字。</p><p>全部2380个雷达立方体预览缓存已完成，无失败；后台预处理已经结束。</p></div>
 <p>根因：获取每帧元数据时遍历两千多个Windows绑定目录下的雷达缓存路径，未缓存时还同步解压MAT。旧播放器在加载结束后额外等待100ms，使加载时间和帧间隔相加。</p>
 <ul><li>元数据路径只描述资源，不生成雷达预览，不统计整段缓存。</li><li>雷达资源请求按需生成，整段状态单独查询并缓存5秒；本场景已完成全量预处理。</li><li>播放器扣除本帧加载用时；最多预读后续两帧的点云，暂停/换场景取消预读。</li><li>标注与帧级标定仍逐帧重新读取；保持原点数和v4几何，不靠跳帧、降采样或隐藏模态提速。</li><li>5项已有几何测试及2项新增性能回归测试通过，前端构建通过；原2793个逐帧标注文件及接受的标定SHA256保持不变。</li></ul>
-<img src="toolbox_verified.jpg"><p><a href="summary.json">测量与验证摘要</a> · <a href="before.json">修复前接口实测</a> · <a href="after_cached.json">修复后接口实测</a> · <a href="browser_verification.json">浏览器实测</a> · <a href="http://localhost:3300/">实际Toolbox</a></p></html>'''
+<img src="toolbox_verified.jpg"><p><a href="summary.json">测量与验证摘要</a> · <a href="before.json">修复前接口实测</a> · <a href="after_cached.json">修复后接口实测</a> · <a href="browser_verification.json">浏览器实测</a> · <a href="http://localhost:3400/">实际Toolbox</a></p></html>'''
     (TARGET/'reports/playback_fix/index.html').write_text(page,encoding='utf-8')
     nav=TARGET/'odometry/Scene6/index.html'
     navtext=nav.read_text(encoding='utf-8')

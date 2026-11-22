@@ -20,7 +20,7 @@ def main():
     with (run/'exports/issues.csv').open(encoding='utf-8-sig',newline='') as stream:assert sum(1 for _ in csv.DictReader(stream))==33127
     with (run/'exports/tracks.csv').open(encoding='utf-8-sig',newline='') as stream:assert sum(1 for _ in csv.DictReader(stream))==871
     assert len(list((run/'semantic_png').glob('*.png')))==2793
-    manifest['ui_validation']=dict(status='passed',url='http://localhost:3300/',proof='report/'+proof.name,
+    manifest['ui_validation']=dict(status='passed',url='http://localhost:3400/',proof='report/'+proof.name,
         proof_sha256=hashlib.sha256(proof.read_bytes()).hexdigest(),full_scene_progress=True,frame_and_track_filters=True,
         synchronized_frame_and_box_selection=True,track_keyframe_navigation=True,seven_class_frame_navigation=True,
         cropped_full_image_and_raw_overlay_switches=True,correction_form_and_confirmation=True,whole_track_delete_confirmation=True,
@@ -52,7 +52,7 @@ def main():
 - 最终分析版本42a1eab73bc5bddc；原3D输入、v4 calibration、6DoF位姿SHA未变；36项API测试、网页构建、实际UI验收通过。
 - 所有真实标注处置由用户决定；本次界面QA只打开/取消确认窗口，实际操作历史为空，原hybrid_lidar_v3仍是当前层。
 
-打开 http://localhost:3300/ -> Camera Review。报告index.html、REPORT.md；validation.json及annotation_v1/manifests/Scene6_camera_review_v1.json为验收清单。
+打开 http://localhost:3400/ -> Camera Review。报告index.html、REPORT.md；validation.json及annotation_v1/manifests/Scene6_camera_review_v1.json为验收清单。
 标注修改通过hybrid_lidar_v3_camera_review独立子层保存。面板按钮支持日志/撤销；原生3D编辑走原有保存流程，完成后返回重新检查。逐轨汇总是冻结初始分析。
 代码统一归档annotation_v1/code/RadarAnnotationToolkit；配置configs/pipelines/radelft_scene6_camera_review_v1.json。原场景只读。
 
