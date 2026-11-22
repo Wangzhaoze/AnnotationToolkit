@@ -25,10 +25,6 @@ Annotation Studio runs on two synchronized ports, one per monitor.
 
 ![Annotation Studio, view port](docs/images/studio-view.jpg)
 
-**:3401 · edit** — issue queue, track panel (class / range / actions / merge / geometry), three-view box editor, camera and inspector with the camera evidence. ✓ saves the object, then *Issue done* closes its issue.
-
-![Annotation Studio, edit port](docs/images/studio-edit.jpg)
-
 
 ## 1. Build And Launch
 
