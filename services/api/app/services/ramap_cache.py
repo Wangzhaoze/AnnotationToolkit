@@ -14,6 +14,7 @@ import subprocess
 import sys
 import threading
 import time
+from uuid import uuid4
 from pathlib import Path
 from typing import Iterable
 
@@ -55,7 +56,7 @@ def convert_cube_to_ramap(cube_path: Path, ramap_path: Path) -> str:
 
     ramap = np.nan_to_num(ramap, nan=0.0, posinf=0.0, neginf=0.0).astype(np.float32, copy=False)
     ramap_path.parent.mkdir(parents=True, exist_ok=True)
-    temp_path = ramap_path.with_name(f".{ramap_path.name}.{os.getpid()}.tmp")
+    temp_path = ramap_path.with_name(f".{ramap_path.name}.{os.getpid()}.{uuid4().hex}.tmp")
     try:
         with temp_path.open("wb") as handle:
             np.save(handle, ramap)

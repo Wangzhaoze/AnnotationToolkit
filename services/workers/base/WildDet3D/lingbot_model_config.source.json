@@ -1,0 +1,8 @@
+{
+  "repository": "robbyant/lingbot-depth-postrain-dc-vitl14",
+  "revision": "d1b06f7538d4b56387412799c528542c795df169",
+  "source_file": "model.pt",
+  "source_key": "model_config",
+  "extracted_from_existing_local_huggingface_cache": true,
+  "purpose": "Instantiate the exact upstream LingBot architecture offline; all trained weights are loaded from the complete WildDet3D checkpoint, validated to have zero missing and unexpected keys."
+}

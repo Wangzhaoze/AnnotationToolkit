@@ -1,0 +1,48 @@
+{
+  "repository": "https://github.com/open-mmlab/OpenPCDet",
+  "revision": "233f849829b6ac19afb8af8837a0246890908755",
+  "files": [
+    {
+      "file": "backbone.py",
+      "upstream_path": "pcdet/models/backbones_3d/spconv_backbone_voxelnext.py",
+      "url": "https://raw.githubusercontent.com/open-mmlab/OpenPCDet/233f849829b6ac19afb8af8837a0246890908755/pcdet/models/backbones_3d/spconv_backbone_voxelnext.py",
+      "sha256": "7bc73020ee23082e00e29b26de4c91d7203b9c9bfe71c75862b884d2a558ef2b"
+    },
+    {
+      "file": "head.py",
+      "upstream_path": "pcdet/models/dense_heads/voxelnext_head.py",
+      "url": "https://raw.githubusercontent.com/open-mmlab/OpenPCDet/233f849829b6ac19afb8af8837a0246890908755/pcdet/models/dense_heads/voxelnext_head.py",
+      "sha256": "6378a56ef1cceed4db7358ba844ff1314fe660c1d060748045912cd4d044d0bd"
+    },
+    {
+      "file": "detector.py",
+      "upstream_path": "pcdet/models/detectors/voxelnext.py",
+      "url": "https://raw.githubusercontent.com/open-mmlab/OpenPCDet/233f849829b6ac19afb8af8837a0246890908755/pcdet/models/detectors/voxelnext.py",
+      "sha256": "36c5a70f4e3da861b443c853ab73db249b0451dfa144a44f68a61089cf9aa1f3"
+    },
+    {
+      "file": "centernet_utils.py",
+      "upstream_path": "pcdet/models/model_utils/centernet_utils.py",
+      "url": "https://raw.githubusercontent.com/open-mmlab/OpenPCDet/233f849829b6ac19afb8af8837a0246890908755/pcdet/models/model_utils/centernet_utils.py",
+      "sha256": "a49047176c35ee1f603495aee0c2b50701bead0c79a471be2fbc5aff8e95d763"
+    },
+    {
+      "file": "loss_utils.py",
+      "upstream_path": "pcdet/utils/loss_utils.py",
+      "url": "https://raw.githubusercontent.com/open-mmlab/OpenPCDet/233f849829b6ac19afb8af8837a0246890908755/pcdet/utils/loss_utils.py",
+      "sha256": "87344cdf81530a11f83e9d28a72edef0d8553e054c6d1275e3330a4a585ff333"
+    },
+    {
+      "file": "LICENSE",
+      "upstream_path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/open-mmlab/OpenPCDet/233f849829b6ac19afb8af8837a0246890908755/LICENSE",
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+    },
+    {
+      "file": "voxelnext_nuscenes.yaml",
+      "upstream_path": "tools/cfgs/nuscenes_models/cbgs_voxel0075_voxelnext.yaml",
+      "url": "https://raw.githubusercontent.com/open-mmlab/OpenPCDet/233f849829b6ac19afb8af8837a0246890908755/tools/cfgs/nuscenes_models/cbgs_voxel0075_voxelnext.yaml",
+      "sha256": "84f5ddcab780ef108af77412f9bad587c21299419530c8708121442449115a0d"
+    }
+  ]
+}

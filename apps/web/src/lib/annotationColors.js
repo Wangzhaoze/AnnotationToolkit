@@ -14,7 +14,7 @@ const SEMANTIC_CLASS_COLOR_ALIASES = {
   car: "#f59664",
   truck: "#b41e50",
   bus: "#fa5064",
-  van: "#f59664",
+  van: "#50edaf",
   pedestrian: "#1e1eff",
   person: "#1e1eff",
   bicyclist: "#c828ff",
@@ -85,6 +85,11 @@ function hashClassName(className) {
     hash = (hash * 31 + normalized.charCodeAt(index)) | 0;
   }
   return Math.abs(hash);
+}
+
+export function getTrackedAnnotationColor(annotation, classNames = []) {
+  if (!annotation?.track_id) return getAnnotationColor(annotation?.class_name, classNames);
+  return ANNOTATION_PALETTE[hashClassName(String(annotation.track_id)) % ANNOTATION_PALETTE.length];
 }
 
 export function getAnnotationColor(className, classNames = []) {

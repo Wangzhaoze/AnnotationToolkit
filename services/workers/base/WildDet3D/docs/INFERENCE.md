@@ -203,7 +203,7 @@ All outputs are **per-image lists** (outer list has length `B = number of prompt
 | Output | Shape | Description |
 |---|---|---|
 | `boxes` | `list[Tensor[N, 4]]` | 2D boxes in pixel xyxy (**original image space**) |
-| `boxes3d` | `list[Tensor[N, 10]]` | 3D boxes (center_x, center_y, center_z, w, h, l, q_w, q_x, q_y, q_z) in camera coords, metres |
+| `boxes3d` | `list[Tensor[N, 10]]` | 3D boxes (center_x, center_y, center_z, w, l, h, q_w, q_x, q_y, q_z) in camera coords, metres; object axes X=length, Y=height-down, Z=width (vis4d OPENCV) |
 | `scores` | `list[Tensor[N]]` | Combined confidence |
 | `scores_2d` | `list[Tensor[N]]` | 2D detection confidence |
 | `scores_3d` | `list[Tensor[N]]` | 3D detection confidence |

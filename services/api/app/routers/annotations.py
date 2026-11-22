@@ -28,8 +28,10 @@ def create_annotation(sequence_id: str, frame_index: int, payload: CreateAnnotat
 @router.patch("/annotations/{sequence_id}/{frame_index}/{annotation_id}")
 def update_annotation(sequence_id: str, frame_index: int, annotation_id: str, payload: UpdateAnnotationRequest):
     try:
-        dataset_registry.get(sequence_id)
-        return annotation_store.upsert_annotation(sequence_id, frame_index, annotation_id, payload)
+        state=dataset_registry.get(sequence_id)
+        try:pose=state.adapter.get_tracking_pose(frame_index)
+        except (ValueError,FileNotFoundError):pose=None
+        return annotation_store.upsert_annotation(sequence_id, frame_index, annotation_id, payload,tracking_pose=pose)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 

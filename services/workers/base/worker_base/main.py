@@ -9,6 +9,11 @@
 from __future__ import annotations
 
 import logging
+import os
+import torch
+
+# Keep CPU dispatch bounded during long offline inference on a desktop GPU.
+torch.set_num_threads(max(1,int(os.getenv('WORKER_TORCH_THREADS','6'))))
 
 from fastapi import HTTPException
 
@@ -47,10 +52,10 @@ def _merged_catalog():
         "yolo": [profile.model_dump(mode="json") for profile in yolo_catalog.profiles],
         "tracking": [
             {
-                "id": "kalman_filter",
-                "name": "Kalman Filter Tracker",
+                "id": "lidar_only",
+                "name": "LiDAR-only Offline (CamLabel3D)",
                 "framework": "worker-base",
-                "description": "Associates same-class 3D detections with a Kalman filter, Hungarian matching, and short missed-frame prediction.",
+                "description": "Offline LiDAR map association, robust fixed track dimensions, 3D trajectory smoothing and point-supported future/past gap repair.",
                 "is_available": True,
             }
         ],

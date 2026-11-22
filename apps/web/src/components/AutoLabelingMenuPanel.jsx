@@ -558,7 +558,7 @@ export default function AutoLabelingMenuPanel({
           <div>Stage</div>
           <strong>{trackingStageLabel || "-"}</strong>
           <div>Method</div>
-          <strong>Kalman Filter</strong>
+          <strong>LiDAR only · Offline</strong>
         </div>
         <OptionalNumberField
           label="Score Gate"
@@ -580,14 +580,9 @@ export default function AutoLabelingMenuPanel({
           disabled={!canTrack3d || hasActiveJob}
           onChange={onTrackingAssociationDistanceMChange}
         />
-        <NumberField label="Process Pos" helpKey="trackingProcessPos" value={trackingProcessNoisePos} step={0.05} min={0.001} disabled={!canTrack3d || hasActiveJob} onChange={onTrackingProcessNoisePosChange} />
-        <NumberField label="Process Size" helpKey="trackingProcessSize" value={trackingProcessNoiseSize} step={0.05} min={0.001} disabled={!canTrack3d || hasActiveJob} onChange={onTrackingProcessNoiseSizeChange} />
-        <NumberField label="Process Vel" helpKey="trackingProcessVel" value={trackingProcessNoiseVel} step={0.05} min={0.001} disabled={!canTrack3d || hasActiveJob} onChange={onTrackingProcessNoiseVelChange} />
-        <NumberField label="Measure Pos" helpKey="trackingMeasurePos" value={trackingMeasurementNoisePos} step={0.05} min={0.001} disabled={!canTrack3d || hasActiveJob} onChange={onTrackingMeasurementNoisePosChange} />
-        <NumberField label="Measure Size" helpKey="trackingMeasureSize" value={trackingMeasurementNoiseSize} step={0.05} min={0.001} disabled={!canTrack3d || hasActiveJob} onChange={onTrackingMeasurementNoiseSizeChange} />
-        <NumberField label="Yaw Smooth" helpKey="trackingYawSmooth" value={trackingYawSmoothingAlpha} step={0.05} min={0} max={1} disabled={!canTrack3d || hasActiveJob} onChange={onTrackingYawSmoothingAlphaChange} />
         <p className="panel-hint">{trackingReadiness?.message || "Tracking is unavailable until frame-wise detection finishes for the selected range."}</p>
-        <p className="panel-hint">Blank score leaves detections unfiltered; Kalman settings are applied to the whole selected frame range.</p>
+        <p className="panel-hint">Uses detections strictly above the score gate and full 3D LiDAR map poses. Offline association fixes each track's dimensions and repairs gaps with LiDAR point evidence. Static tracks can backfill up to 50 frames within 60m; generated boxes remain marked for review. No camera/radar input.</p>
+        <p className="panel-hint">Use the full scene range for scene-wide IDs. Partial reruns use a separate ID namespace; review identities across the selected range boundaries.</p>
         {!trackingReady && trackingReadiness?.next_missing_frame != null ? (
           <p className="panel-hint">Finish detection for frame {trackingReadiness.next_missing_frame} and the remaining missing frames in this range first.</p>
         ) : null}
@@ -711,11 +706,12 @@ export default function AutoLabelingMenuPanel({
       >
         <div className="meta-grid">
           <div>Provider</div>
-          <strong>YOLO</strong>
+          <strong>{selected2dSegmentationModelProfile?.framework || "YOLO / SAM3"}</strong>
           <div>Status</div>
           <strong>{selected2dSegmentationModelProfile ? (selected2dSegmentationModelAvailable ? "Ready" : "Unavailable") : "No model"}</strong>
           <div>Output</div>
-          <strong>Camera semantic mask</strong>
+          <strong>Pixel masks (YOLO / SAM3)</strong>
+          {selected2dSegmentationModelProfile?.id?.startsWith("sam3") ? <><div>Text prompts</div><strong>car, person, bicycle, bus, van, motorcycle, truck</strong></> : null}
         </div>
         <label className="field-row">
           <ParameterLabel helpKey="modelWeight2d">Weight</ParameterLabel>
@@ -732,7 +728,7 @@ export default function AutoLabelingMenuPanel({
                 </option>
               ))
             ) : (
-              <option value="">No YOLO segmentation model available</option>
+              <option value="">No camera segmentation model available</option>
             )}
           </select>
         </label>

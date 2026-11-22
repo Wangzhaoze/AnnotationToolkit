@@ -1,0 +1,3993 @@
+{
+  "schema_version": 2,
+  "calibration_id": "radelft_scene6_multisensor_v4",
+  "date": "2026-10-22",
+  "status": "camera_lidar_vertical_revision_with_explicit_residual_limits",
+  "scene_scope": "Scene6; revalidate on future scenes",
+  "convention": {
+    "direction": "p_target = R_target_from_source @ p_source + t_target_from_source",
+    "row_array": "xyz_target = xyz_source @ R.T + t",
+    "translation_units": "metres",
+    "timestamp": "integer Unix nanoseconds"
+  },
+  "frames": {
+    "lidar_native": "Raw rslidar_points: x forward, y left, z up",
+    "camera_rect": "Supplied rectified left JPEG: x right, y down, z forward; 1936x1216",
+    "radar_cfar": "Published radar_ososos xyz, right-handed; fourth column amplitude dB",
+    "lidar_clean": "Already rotated/cropped/ground-filtered official lidar; not raw rslidar",
+    "base_link": "Published planar ego frame; full static link absent from TF",
+    "an_device": "gps_odom child frame; IMU uses same label, full 3D relationship unverified"
+  },
+  "camera": {
+    "image": {
+      "source": "Scene6/rosDS/ueye_left_image_rect_color/*.jpg",
+      "width": 1936,
+      "height": 1216,
+      "is_rectified": true,
+      "camera_frame": "left_rectified_optical",
+      "axis_convention": "x right, y down, z forward"
+    },
+    "K": [
+      [
+        1422.994677,
+        0.0,
+        943.853027
+      ],
+      [
+        0.0,
+        1422.994677,
+        608.537918
+      ],
+      [
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "D": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "distortion_model": "none_for_rectified_images",
+    "T_camera_rect_from_lidar_native": [
+      [
+        0.013356882634063195,
+        -0.9998743446576288,
+        0.008537480997170605,
+        0.10123675926163037
+      ],
+      [
+        0.13049812561800148,
+        -0.006722075168897389,
+        -0.9914257677282816,
+        -0.46961356140200083
+      ],
+      [
+        0.9913585793730182,
+        0.014356482887562722,
+        0.13039194186225983,
+        -0.3391294906296336
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "validation": {
+      "method": "7 parked-vehicle plate vertical centres plus 4 lamp horizontal lines; constrained Rx/Ry/Rz and camera-Y translation, fixed rectified K and v3 timing.",
+      "fit_plate_frames": [
+        592,
+        598,
+        600,
+        604,
+        608,
+        612
+      ],
+      "fit_plate_observations": 7,
+      "fit_pole_frames": [
+        603,
+        611,
+        619,
+        621
+      ],
+      "correction_parameter_names": [
+        "Rx_deg",
+        "delta_t_camera_y_m",
+        "Rz_deg",
+        "Ry_deg"
+      ],
+      "correction_parameters": [
+        -1.1278434372143518,
+        -0.13009484724584416,
+        -0.26935502987904014,
+        -0.08552885491749168
+      ],
+      "correction_usage": "Diagnostics only: already compiled into the single T_camera_rect_from_lidar_native. Do not apply again.",
+      "metrics": {
+        "train": {
+          "count": 7,
+          "rms_u_px": 9.7131019192874,
+          "rms_v_px": 1.7315135876467664,
+          "rms_2d_px": 9.866229685075753,
+          "max_abs_v_px": 3.5427217815434915
+        },
+        "time_holdout": {
+          "count": 7,
+          "rms_u_px": 4.557634260605556,
+          "rms_v_px": 2.3638781666273916,
+          "rms_2d_px": 5.134194195791899,
+          "max_abs_v_px": 4.732542941505471
+        },
+        "target_holdout": {
+          "count": 20,
+          "rms_u_px": 4.396607461137274,
+          "rms_v_px": 2.732928015098032,
+          "rms_2d_px": 5.176780148222987,
+          "max_abs_v_px": 10.108340736885339
+        },
+        "other_road_check": {
+          "count": 7,
+          "rms_u_px": 5.8558101205062805,
+          "rms_v_px": 2.1100621415432066,
+          "rms_2d_px": 6.224377431406107,
+          "max_abs_v_px": 3.7436830119851265
+        },
+        "near_7_15m": {
+          "count": 10,
+          "rms_u_px": 4.405965102394229,
+          "rms_v_px": 3.8081696976662274,
+          "rms_2d_px": 5.823631592892794,
+          "max_abs_v_px": 10.108340736885339
+        },
+        "mid_15_30m": {
+          "count": 10,
+          "rms_u_px": 5.314496486745147,
+          "rms_v_px": 1.04346290535482,
+          "rms_2d_px": 5.415966002707,
+          "max_abs_v_px": 2.2782039016650515
+        },
+        "far_30_50m": {
+          "count": 7,
+          "rms_u_px": 2.814334222441925,
+          "rms_v_px": 2.1574998033441073,
+          "rms_2d_px": 3.5461644796931875,
+          "max_abs_v_px": 3.2673197327536627
+        },
+        "left": {
+          "count": 3,
+          "rms_u_px": 6.569915333067069,
+          "rms_v_px": 5.877736659203133,
+          "rms_2d_px": 8.815416933906766,
+          "max_abs_v_px": 10.108340736885339
+        },
+        "right": {
+          "count": 24,
+          "rms_u_px": 4.0953021422400795,
+          "rms_v_px": 1.8802702145783894,
+          "rms_2d_px": 4.506319531065994,
+          "max_abs_v_px": 4.732542941505471
+        }
+      },
+      "before_metrics": {
+        "train": {
+          "count": 7,
+          "rms_u_px": 11.362217293485692,
+          "rms_v_px": 19.07032194570931,
+          "rms_2d_px": 22.198584660680226,
+          "max_abs_v_px": 25.54869070449604
+        },
+        "time_holdout": {
+          "count": 7,
+          "rms_u_px": 4.50174497257708,
+          "rms_v_px": 18.041169538089136,
+          "rms_2d_px": 18.59434070087451,
+          "max_abs_v_px": 27.175376798786033
+        },
+        "target_holdout": {
+          "count": 20,
+          "rms_u_px": 4.7121861281169855,
+          "rms_v_px": 19.570145109393984,
+          "rms_2d_px": 20.129462926485527,
+          "max_abs_v_px": 27.092187490629954
+        },
+        "other_road_check": {
+          "count": 7,
+          "rms_u_px": 4.4541437350637585,
+          "rms_v_px": 22.04430590697315,
+          "rms_2d_px": 22.489793670303403,
+          "max_abs_v_px": 28.283675734813187
+        },
+        "near_7_15m": {
+          "count": 10,
+          "rms_u_px": 4.8090529023106905,
+          "rms_v_px": 10.812330790486879,
+          "rms_2d_px": 11.833574563086737,
+          "max_abs_v_px": 16.843422539667927
+        },
+        "mid_15_30m": {
+          "count": 10,
+          "rms_u_px": 5.420854081320666,
+          "rms_v_px": 20.42762881196893,
+          "rms_2d_px": 21.13465584887897,
+          "max_abs_v_px": 22.900399950888072
+        },
+        "far_30_50m": {
+          "count": 7,
+          "rms_u_px": 2.9478182931324937,
+          "rms_v_px": 25.624355100301226,
+          "rms_2d_px": 25.79335586920903,
+          "max_abs_v_px": 27.175376798786033
+        },
+        "left": {
+          "count": 3,
+          "rms_u_px": 6.430213560633992,
+          "rms_v_px": 13.497390789247131,
+          "rms_2d_px": 14.950826216400705,
+          "max_abs_v_px": 16.843422539667927
+        },
+        "right": {
+          "count": 24,
+          "rms_u_px": 4.387059462219256,
+          "rms_v_px": 19.78178824261547,
+          "rms_2d_px": 20.262414387252257,
+          "max_abs_v_px": 27.175376798786033
+        }
+      },
+      "holdout_scope": "27 parked-plate observations excluded from parameter fitting; used for candidate selection, not a blinded benchmark. Natural reflection centres have sampling uncertainty, especially horizontally.",
+      "elevated_sign": {
+        "reference_index": 1430,
+        "source_scans": [
+          {
+            "index": 1424,
+            "points": 452
+          },
+          {
+            "index": 1426,
+            "points": 458
+          },
+          {
+            "index": 1428,
+            "points": 465
+          },
+          {
+            "index": 1430,
+            "points": 492
+          },
+          {
+            "index": 1432,
+            "points": 550
+          },
+          {
+            "index": 1434,
+            "points": 550
+          }
+        ],
+        "point": [
+          18.56680543882657,
+          -4.407038366727023,
+          1.3758491619404856
+        ],
+        "geometry": {
+          "normal": [
+            0.9901368661509264,
+            -0.0010493550974784438,
+            -0.14009955439865637
+          ],
+          "size": [
+            1.2128783974702595,
+            1.58066567514473
+          ],
+          "point_count": 1852,
+          "plane_rms": 0.019226869535819934
+        },
+        "measured_rgb_corners": [
+          [
+            1276,
+            605
+          ],
+          [
+            1363,
+            605
+          ],
+          [
+            1371,
+            723
+          ],
+          [
+            1283,
+            724
+          ]
+        ],
+        "image_corner_uncertainty_px": 2,
+        "method": "Native ICP map of static sign from six scans; remove two supports using interior horizontal occupancy; fit planar rectangle",
+        "v3": {
+          "projected_center": [
+            1318.471654223213,
+            640.3104809643227
+          ],
+          "center_residual_px": [
+            -4.778345776787091,
+            -23.939519035677336
+          ]
+        },
+        "v4": {
+          "projected_center": [
+            1316.9453785935445,
+            656.9711960315167
+          ],
+          "center_residual_px": [
+            -6.304621406455453,
+            -7.278803968483317
+          ]
+        }
+      },
+      "independent_walls": [
+        {
+          "name": "near_container",
+          "image_line": {
+            "slope": 0.37741527493952537,
+            "intercept": 446.64456663563533,
+            "rms_px": 0.6344643391921768
+          },
+          "metrics": {
+            "v3": {
+              "points": 1311,
+              "minimum_signed_distance_px": -32.335017713679996,
+              "count_above_3px": 38,
+              "count_above_5px": 33,
+              "p01_signed_px": -14.413786963463403
+            },
+            "v4": {
+              "points": 1310,
+              "minimum_signed_distance_px": -13.840780136303469,
+              "count_above_3px": 5,
+              "count_above_5px": 3,
+              "p01_signed_px": 2.617286161472019
+            }
+          }
+        },
+        {
+          "name": "far_building",
+          "image_line": {
+            "slope": 0.26265923252541196,
+            "intercept": 550.0431137122775,
+            "rms_px": 0.7952795604196242
+          },
+          "metrics": {
+            "v3": {
+              "points": 1061,
+              "minimum_signed_distance_px": -36.54369468715119,
+              "count_above_3px": 546,
+              "count_above_5px": 507,
+              "p01_signed_px": -32.887523348508
+            },
+            "v4": {
+              "points": 1070,
+              "minimum_signed_distance_px": -11.474821231261933,
+              "count_above_3px": 59,
+              "count_above_5px": 33,
+              "p01_signed_px": -7.862953082880529
+            }
+          }
+        }
+      ],
+      "evidence_directory": "../radelft_scene6_camera_lidar_v4",
+      "accuracy_scope": "No universal pixel or metre accuracy bound. Residuals up to about 11px vertical in a near-left plate; elevated sign about 7px vertical/6px horizontal. Camera K is rectified CameraInfo.P, not independently surveyed."
+    },
+    "raw_camera_info": {
+      "header": {
+        "seq": 325922,
+        "stamp": {
+          "secs": 1696858560,
+          "nsecs": 199000000
+        },
+        "frame_id": "left"
+      },
+      "height": 1216,
+      "width": 1936,
+      "distortion_model": "plumb_bob",
+      "D": [
+        -0.155023,
+        0.110902,
+        0.0037419999999999997,
+        -0.000882,
+        0.0
+      ],
+      "K": [
+        1439.289304,
+        0.0,
+        955.342315,
+        0.0,
+        1451.979537,
+        607.614894,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "R": [
+        0.999987,
+        0.003971,
+        0.003127,
+        -0.003978,
+        0.9999889999999999,
+        0.002351,
+        -0.0031179999999999997,
+        -0.002363,
+        0.999992
+      ],
+      "P": [
+        1422.994677,
+        0.0,
+        943.853027,
+        0.0,
+        0.0,
+        1422.994677,
+        608.537918,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0
+      ],
+      "binning_x": 1,
+      "binning_y": 1,
+      "roi": {
+        "x_offset": 0,
+        "y_offset": 0,
+        "height": 1216,
+        "width": 1936,
+        "do_rectify": false
+      },
+      "_timestamp_ns": 1696858560199000000
+    },
+    "previous_calibration_sha256": "f87c63cbade1881371c59e95283d34c9a8e24b87016d00f3dbf16a5a73c04699",
+    "previous_validation_v3": {
+      "method": "Joint fixed camera SE3 + organized firing phase; first stationary pole track + previous independent static pole/paint observations",
+      "fit_moving_frames": [
+        603,
+        607,
+        611,
+        615,
+        619,
+        621
+      ],
+      "fit_static_pole_frames": [
+        0,
+        2000
+      ],
+      "fit_road_frames": [
+        1970,
+        1980
+      ],
+      "chronological_holdout": [
+        605,
+        609,
+        613,
+        617,
+        620,
+        622
+      ],
+      "geographical_holdout": [
+        1410,
+        1415,
+        1420,
+        1425,
+        1430,
+        1435,
+        1440,
+        1445
+      ],
+      "heldout_poles": [
+        {
+          "index": 605,
+          "split": "time",
+          "old_rms_px": 4.153610411035063,
+          "phase_only_rms_px": 10.135277421031274,
+          "joint_rms_px": 2.569736799153596
+        },
+        {
+          "index": 609,
+          "split": "time",
+          "old_rms_px": 3.293691095617533,
+          "phase_only_rms_px": 7.558742914995665,
+          "joint_rms_px": 1.8916458370305664
+        },
+        {
+          "index": 613,
+          "split": "time",
+          "old_rms_px": 11.656002912692736,
+          "phase_only_rms_px": 7.179623823453404,
+          "joint_rms_px": 3.41491696589119
+        },
+        {
+          "index": 617,
+          "split": "time",
+          "old_rms_px": 33.52706089393301,
+          "phase_only_rms_px": 5.995395685305939,
+          "joint_rms_px": 4.541559166579213
+        },
+        {
+          "index": 620,
+          "split": "time",
+          "old_rms_px": 78.29099628161968,
+          "phase_only_rms_px": 5.251218610008342,
+          "joint_rms_px": 2.274017590925519
+        },
+        {
+          "index": 622,
+          "split": "time",
+          "old_rms_px": 177.73693248775268,
+          "phase_only_rms_px": 11.80267772621992,
+          "joint_rms_px": 3.5441592505591593
+        },
+        {
+          "index": 1410,
+          "split": "geography",
+          "old_rms_px": 11.541530560626956,
+          "phase_only_rms_px": 13.47080243794151,
+          "joint_rms_px": 7.031446815658845
+        },
+        {
+          "index": 1415,
+          "split": "geography",
+          "old_rms_px": 1.6863373236472474,
+          "phase_only_rms_px": 6.310486291195732,
+          "joint_rms_px": 0.777177248127425
+        },
+        {
+          "index": 1420,
+          "split": "geography",
+          "old_rms_px": 2.2366804847212975,
+          "phase_only_rms_px": 6.129720387122988,
+          "joint_rms_px": 0.8417650144335619
+        },
+        {
+          "index": 1425,
+          "split": "geography",
+          "old_rms_px": 7.6524107503894445,
+          "phase_only_rms_px": 6.440474407439651,
+          "joint_rms_px": 3.633593207709555
+        },
+        {
+          "index": 1430,
+          "split": "geography",
+          "old_rms_px": 11.938326589173487,
+          "phase_only_rms_px": 6.03745429287271,
+          "joint_rms_px": 4.345911358021963
+        },
+        {
+          "index": 1435,
+          "split": "geography",
+          "old_rms_px": 12.907565085687429,
+          "phase_only_rms_px": 8.103195455815491,
+          "joint_rms_px": 5.591709964679014
+        },
+        {
+          "index": 1440,
+          "split": "geography",
+          "old_rms_px": 16.895430518015413,
+          "phase_only_rms_px": 6.588824883393043,
+          "joint_rms_px": 4.618280607751568
+        },
+        {
+          "index": 1445,
+          "split": "geography",
+          "old_rms_px": 35.29898267056038,
+          "phase_only_rms_px": 8.95855353720202,
+          "joint_rms_px": 5.537907313991536
+        }
+      ],
+      "static_validation": [
+        {
+          "type": "pole",
+          "index": 0,
+          "old_rms_px": 5.906896101425406,
+          "new_rms_px": 4.7943857793899705
+        },
+        {
+          "type": "pole",
+          "index": 2000,
+          "old_rms_px": 3.621334395635331,
+          "new_rms_px": 5.672184012116736
+        },
+        {
+          "type": "pole",
+          "index": 2780,
+          "old_rms_px": 5.633167733252793,
+          "new_rms_px": 6.5542942112926825
+        },
+        {
+          "type": "road",
+          "index": 1970,
+          "old_rms_px": 2.4436551480775472,
+          "new_rms_px": 4.35231535610492
+        },
+        {
+          "type": "road",
+          "index": 1980,
+          "old_rms_px": 2.7308272014822226,
+          "new_rms_px": 4.426138629229335
+        },
+        {
+          "type": "road",
+          "index": 2000,
+          "old_rms_px": 3.5414927029710443,
+          "new_rms_px": 5.128388929775417
+        },
+        {
+          "type": "road",
+          "index": 2010,
+          "old_rms_px": 3.344154830287143,
+          "new_rms_px": 5.191713559493683
+        }
+      ],
+      "accuracy_scope": "Point-to-line errors on stationary poles/paint, not pixel-exact vehicle ground truth. K retained from rectified P. Spatial fit and firing phase are coupled; apply both. Motion of independently moving objects is not corrected.",
+      "correction_to_interpretation": "Vertical pole point-to-line residuals do not validate vertical image alignment; do not interpret as complete 2D accuracy."
+    }
+  },
+  "transforms": {
+    "T_lidar_native_from_lidar_native": [
+      [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        1.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        1.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "T_camera_rect_from_lidar_native": [
+      [
+        0.013356882634063195,
+        -0.9998743446576288,
+        0.008537480997170605,
+        0.10123675926163037
+      ],
+      [
+        0.13049812561800148,
+        -0.006722075168897389,
+        -0.9914257677282816,
+        -0.46961356140200083
+      ],
+      [
+        0.9913585793730182,
+        0.014356482887562722,
+        0.13039194186225983,
+        -0.3391294906296336
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "T_radar_cfar_from_lidar_native": [
+      [
+        0.9925461516413221,
+        0.12186934340514748,
+        0.0,
+        0.0
+      ],
+      [
+        -0.12186934340514748,
+        0.992546151641322,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        1.0000000000000002,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "T_lidar_clean_from_lidar_native": [
+      [
+        0.9925461516413221,
+        0.12186934340514748,
+        0.0,
+        0.0
+      ],
+      [
+        -0.12186934340514748,
+        0.992546151641322,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        1.0000000000000002,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "T_lidar_native_from_camera_rect": [
+      [
+        0.013356882634063193,
+        0.1304981256180014,
+        0.9913585793730175,
+        0.39613041207013344
+      ],
+      [
+        -0.9998743446576289,
+        -0.006722075168897391,
+        0.014356482887562716,
+        0.10293596739079913
+      ],
+      [
+        0.008537480997170603,
+        -0.9914257677282812,
+        0.13039194186225975,
+        -0.4222315397310453
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "T_camera_rect_from_camera_rect": [
+      [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        1.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        1.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "T_radar_cfar_from_camera_rect": [
+      [
+        -0.10859670741471314,
+        0.12870619749139955,
+        0.9857187579964113,
+        0.4057224548069925
+      ],
+      [
+        -0.9940492274313714,
+        -0.022575690724601083,
+        -0.10656674730609456,
+        0.05389254507741663
+      ],
+      [
+        0.008537480997170605,
+        -0.9914257677282814,
+        0.13039194186225977,
+        -0.42223153973104544
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "T_lidar_clean_from_camera_rect": [
+      [
+        -0.10859670741471314,
+        0.12870619749139955,
+        0.9857187579964113,
+        0.4057224548069925
+      ],
+      [
+        -0.9940492274313714,
+        -0.022575690724601083,
+        -0.10656674730609456,
+        0.05389254507741663
+      ],
+      [
+        0.008537480997170605,
+        -0.9914257677282814,
+        0.13039194186225977,
+        -0.42223153973104544
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "T_lidar_native_from_radar_cfar": [
+      [
+        0.992546151641322,
+        -0.12186934340514746,
+        0.0,
+        0.0
+      ],
+      [
+        0.12186934340514748,
+        0.992546151641322,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        0.9999999999999998,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "T_camera_rect_from_radar_cfar": [
+      [
+        -0.10859670741471313,
+        -0.9940492274313713,
+        0.008537480997170603,
+        0.10123675926163037
+      ],
+      [
+        0.1287061974913996,
+        -0.022575690724601086,
+        -0.9914257677282814,
+        -0.46961356140200083
+      ],
+      [
+        0.9857187579964118,
+        -0.10656674730609463,
+        0.1303919418622598,
+        -0.3391294906296336
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "T_radar_cfar_from_radar_cfar": [
+      [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        1.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        1.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "T_lidar_clean_from_radar_cfar": [
+      [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.9999999999999999,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        1.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "T_lidar_native_from_lidar_clean": [
+      [
+        0.992546151641322,
+        -0.12186934340514746,
+        0.0,
+        0.0
+      ],
+      [
+        0.12186934340514748,
+        0.992546151641322,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        0.9999999999999998,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "T_camera_rect_from_lidar_clean": [
+      [
+        -0.10859670741471313,
+        -0.9940492274313713,
+        0.008537480997170603,
+        0.10123675926163037
+      ],
+      [
+        0.1287061974913996,
+        -0.022575690724601086,
+        -0.9914257677282814,
+        -0.46961356140200083
+      ],
+      [
+        0.9857187579964118,
+        -0.10656674730609463,
+        0.1303919418622598,
+        -0.3391294906296336
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "T_radar_cfar_from_lidar_clean": [
+      [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.9999999999999999,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        1.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "T_lidar_clean_from_lidar_clean": [
+      [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        1.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        1.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    ]
+  },
+  "transform_status": {
+    "camera_lidar": "v4 one static matrix: constrained vertical/horizontal revision; approximate v3 per-point timing retained separately",
+    "radar_lidar": "Official Rz(+7deg) radar->native-lidar baseline retained after motion-separated holdout tests; six physical DOFs not independently certified",
+    "lidar_clean": "Verified serialization / preprocessing relation, not an independent sensor calibration"
+  },
+  "ego": {
+    "frame": "base_link",
+    "status": "planar_empirical_estimate_only",
+    "T_base_link_from_lidar_native": null,
+    "T_base_link_xy_from_lidar_xy": [
+      [
+        0.9999992396808927,
+        -0.0012331413692095179,
+        1.1725539040842572
+      ],
+      [
+        0.0012331413692095179,
+        0.9999992396808927,
+        0.09454207929601002
+      ],
+      [
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "yaw_deg": 0.07065381390517146,
+    "translation_m": [
+      1.1725539040842572,
+      0.09454207929601002,
+      null
+    ],
+    "roll_deg": null,
+    "pitch_deg": null,
+    "unobserved_parameters": [
+      "roll",
+      "pitch",
+      "vertical translation"
+    ],
+    "validation": {
+      "pair_count": 61,
+      "translation_error_m": {
+        "count": 61,
+        "median": 0.035590899371519505,
+        "mean": 0.03662014637172757,
+        "p90": 0.061960953588805615,
+        "p95": 0.07081317075717586,
+        "fraction_lt_0_5": 1.0,
+        "fraction_lt_1": 1.0,
+        "capped_mse_2m": 0.0019632429242910296
+      },
+      "yaw_error_deg": {
+        "count": 61,
+        "median": 0.0262703263167369,
+        "mean": 0.04654803394814813,
+        "p90": 0.06320414366874436,
+        "p95": 0.14312087674549048,
+        "fraction_lt_0_5": 1.0,
+        "fraction_lt_1": 1.0,
+        "capped_mse_2m": 0.008654166798160869
+      }
+    },
+    "block_parameters": [
+      {
+        "parameters_yaw_deg_tx_ty_dt": [
+          0.12423089386802359,
+          0.8680784057691173,
+          0.974014662985454
+        ],
+        "success": true,
+        "cost": 0.033797536906380765,
+        "singular_values": [
+          0.6998951243591875,
+          0.041259715204074815,
+          0.0340073461850072
+        ],
+        "condition_number": 20.580703961773704
+      },
+      {
+        "parameters_yaw_deg_tx_ty_dt": [
+          -0.06052150678143352,
+          0.6285390755748752,
+          0.5529259097691113
+        ],
+        "success": true,
+        "cost": 0.029650909432365376,
+        "singular_values": [
+          0.5862653934628551,
+          0.04121935619089554,
+          0.03789081007962849
+        ],
+        "condition_number": 15.472495632339443
+      },
+      {
+        "parameters_yaw_deg_tx_ty_dt": [
+          0.08049967318238428,
+          1.1568063301386917,
+          0.07586110102394186
+        ],
+        "success": true,
+        "cost": 0.01327939823245275,
+        "singular_values": [
+          0.47050480555481905,
+          0.2420420107322989,
+          0.21177286300739467
+        ],
+        "condition_number": 2.2217426674653304
+      },
+      {
+        "parameters_yaw_deg_tx_ty_dt": [
+          -0.18902605412939585,
+          1.2229677197254136,
+          -0.1510768762215335
+        ],
+        "success": true,
+        "cost": 0.01904053753760795,
+        "singular_values": [
+          0.24611932835357855,
+          0.18981785600132434,
+          0.15860922310485365
+        ],
+        "condition_number": 1.5517340261535333
+      }
+    ],
+    "an_device_planar_parameters": {
+      "yaw_deg": -0.8110546808998936,
+      "translation_m": [
+        0.13681588154457228,
+        0.45166636647820757,
+        null
+      ]
+    },
+    "note": "SE(2) applies to XY only; do not embed it into a claimed calibrated SE(3) by replacing unknown values with zero. Relative-motion closure is not surveyed extrinsic error."
+  },
+  "encoding_maps": {
+    "network": {
+      "A_radar_cfar_from_network_file": [
+        [
+          1,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          -1,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          1,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          1
+        ]
+      ],
+      "determinant": -1,
+      "status": "file-axis reflection; not a physical rigid extrinsic",
+      "columns": [
+        "x",
+        "y",
+        "z",
+        "aliased_radial_velocity_mps"
+      ]
+    },
+    "cfar_columns": [
+      "x",
+      "y",
+      "z",
+      "amplitude_db_20log10"
+    ],
+    "cfar_2d": "Elevation forced to zero and XY recomputed from slant range; unsuitable for 3D calibration"
+  },
+  "radar_signal": {
+    "hardware": "TI MMWCAS-RF-EVM, 4 cascaded chips, 12 TX x 16 RX",
+    "adc_samples": 256,
+    "sampling_hz": 12000000,
+    "start_frequency_hz": 76000000000,
+    "chirp_slope_hz_per_s": 35003000000000,
+    "adc_start_s": 6e-06,
+    "idle_s": 5e-06,
+    "ramp_end_s": 2.8e-05,
+    "chirp_interval_s": 3.3e-05,
+    "loops": 128,
+    "frame_period_s": 0.1,
+    "cpi_s": 0.050688,
+    "effective_adc_bandwidth_hz": 746730666.6666666,
+    "range_resolution_m": 0.20087563923092308,
+    "fft_sizes": {
+      "range": 512,
+      "doppler": 128,
+      "azimuth": 256,
+      "elevation": 128
+    },
+    "fft_processing": {
+      "window": "symmetric Hann on ADC samples, chirp loops and azimuth-only aperture",
+      "range_normalization": 512,
+      "doppler_normalization": 128,
+      "azimuth_normalization": 1,
+      "range_kept_matlab_1based": [
+        11,
+        510
+      ],
+      "azimuth_kept_matlab_1based": [
+        9,
+        248
+      ],
+      "elevation_kept_matlab_1based": [
+        48,
+        81
+      ],
+      "first_raw_frame_per_block_skipped": true,
+      "explicit_zero_doppler_clutter_subtraction": false
+    },
+    "virtual_array": {
+      "tx_enable_order": [
+        12,
+        11,
+        10,
+        9,
+        8,
+        7,
+        6,
+        5,
+        4,
+        3,
+        2,
+        1
+      ],
+      "rx_reorder_1based": [
+        13,
+        14,
+        15,
+        16,
+        1,
+        2,
+        3,
+        4,
+        9,
+        10,
+        11,
+        12,
+        5,
+        6,
+        7,
+        8
+      ],
+      "flattening": "Rx varies fastest inside each Tx; MATLAB column-major reshape",
+      "positions_grid_azimuth_elevation": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          2,
+          0
+        ],
+        [
+          3,
+          0
+        ],
+        [
+          11,
+          0
+        ],
+        [
+          12,
+          0
+        ],
+        [
+          13,
+          0
+        ],
+        [
+          14,
+          0
+        ],
+        [
+          46,
+          0
+        ],
+        [
+          47,
+          0
+        ],
+        [
+          48,
+          0
+        ],
+        [
+          49,
+          0
+        ],
+        [
+          50,
+          0
+        ],
+        [
+          51,
+          0
+        ],
+        [
+          52,
+          0
+        ],
+        [
+          53,
+          0
+        ],
+        [
+          4,
+          0
+        ],
+        [
+          5,
+          0
+        ],
+        [
+          6,
+          0
+        ],
+        [
+          7,
+          0
+        ],
+        [
+          15,
+          0
+        ],
+        [
+          16,
+          0
+        ],
+        [
+          17,
+          0
+        ],
+        [
+          18,
+          0
+        ],
+        [
+          50,
+          0
+        ],
+        [
+          51,
+          0
+        ],
+        [
+          52,
+          0
+        ],
+        [
+          53,
+          0
+        ],
+        [
+          54,
+          0
+        ],
+        [
+          55,
+          0
+        ],
+        [
+          56,
+          0
+        ],
+        [
+          57,
+          0
+        ],
+        [
+          8,
+          0
+        ],
+        [
+          9,
+          0
+        ],
+        [
+          10,
+          0
+        ],
+        [
+          11,
+          0
+        ],
+        [
+          19,
+          0
+        ],
+        [
+          20,
+          0
+        ],
+        [
+          21,
+          0
+        ],
+        [
+          22,
+          0
+        ],
+        [
+          54,
+          0
+        ],
+        [
+          55,
+          0
+        ],
+        [
+          56,
+          0
+        ],
+        [
+          57,
+          0
+        ],
+        [
+          58,
+          0
+        ],
+        [
+          59,
+          0
+        ],
+        [
+          60,
+          0
+        ],
+        [
+          61,
+          0
+        ],
+        [
+          12,
+          0
+        ],
+        [
+          13,
+          0
+        ],
+        [
+          14,
+          0
+        ],
+        [
+          15,
+          0
+        ],
+        [
+          23,
+          0
+        ],
+        [
+          24,
+          0
+        ],
+        [
+          25,
+          0
+        ],
+        [
+          26,
+          0
+        ],
+        [
+          58,
+          0
+        ],
+        [
+          59,
+          0
+        ],
+        [
+          60,
+          0
+        ],
+        [
+          61,
+          0
+        ],
+        [
+          62,
+          0
+        ],
+        [
+          63,
+          0
+        ],
+        [
+          64,
+          0
+        ],
+        [
+          65,
+          0
+        ],
+        [
+          16,
+          0
+        ],
+        [
+          17,
+          0
+        ],
+        [
+          18,
+          0
+        ],
+        [
+          19,
+          0
+        ],
+        [
+          27,
+          0
+        ],
+        [
+          28,
+          0
+        ],
+        [
+          29,
+          0
+        ],
+        [
+          30,
+          0
+        ],
+        [
+          62,
+          0
+        ],
+        [
+          63,
+          0
+        ],
+        [
+          64,
+          0
+        ],
+        [
+          65,
+          0
+        ],
+        [
+          66,
+          0
+        ],
+        [
+          67,
+          0
+        ],
+        [
+          68,
+          0
+        ],
+        [
+          69,
+          0
+        ],
+        [
+          20,
+          0
+        ],
+        [
+          21,
+          0
+        ],
+        [
+          22,
+          0
+        ],
+        [
+          23,
+          0
+        ],
+        [
+          31,
+          0
+        ],
+        [
+          32,
+          0
+        ],
+        [
+          33,
+          0
+        ],
+        [
+          34,
+          0
+        ],
+        [
+          66,
+          0
+        ],
+        [
+          67,
+          0
+        ],
+        [
+          68,
+          0
+        ],
+        [
+          69,
+          0
+        ],
+        [
+          70,
+          0
+        ],
+        [
+          71,
+          0
+        ],
+        [
+          72,
+          0
+        ],
+        [
+          73,
+          0
+        ],
+        [
+          24,
+          0
+        ],
+        [
+          25,
+          0
+        ],
+        [
+          26,
+          0
+        ],
+        [
+          27,
+          0
+        ],
+        [
+          35,
+          0
+        ],
+        [
+          36,
+          0
+        ],
+        [
+          37,
+          0
+        ],
+        [
+          38,
+          0
+        ],
+        [
+          70,
+          0
+        ],
+        [
+          71,
+          0
+        ],
+        [
+          72,
+          0
+        ],
+        [
+          73,
+          0
+        ],
+        [
+          74,
+          0
+        ],
+        [
+          75,
+          0
+        ],
+        [
+          76,
+          0
+        ],
+        [
+          77,
+          0
+        ],
+        [
+          28,
+          0
+        ],
+        [
+          29,
+          0
+        ],
+        [
+          30,
+          0
+        ],
+        [
+          31,
+          0
+        ],
+        [
+          39,
+          0
+        ],
+        [
+          40,
+          0
+        ],
+        [
+          41,
+          0
+        ],
+        [
+          42,
+          0
+        ],
+        [
+          74,
+          0
+        ],
+        [
+          75,
+          0
+        ],
+        [
+          76,
+          0
+        ],
+        [
+          77,
+          0
+        ],
+        [
+          78,
+          0
+        ],
+        [
+          79,
+          0
+        ],
+        [
+          80,
+          0
+        ],
+        [
+          81,
+          0
+        ],
+        [
+          32,
+          0
+        ],
+        [
+          33,
+          0
+        ],
+        [
+          34,
+          0
+        ],
+        [
+          35,
+          0
+        ],
+        [
+          43,
+          0
+        ],
+        [
+          44,
+          0
+        ],
+        [
+          45,
+          0
+        ],
+        [
+          46,
+          0
+        ],
+        [
+          78,
+          0
+        ],
+        [
+          79,
+          0
+        ],
+        [
+          80,
+          0
+        ],
+        [
+          81,
+          0
+        ],
+        [
+          82,
+          0
+        ],
+        [
+          83,
+          0
+        ],
+        [
+          84,
+          0
+        ],
+        [
+          85,
+          0
+        ],
+        [
+          9,
+          1
+        ],
+        [
+          10,
+          1
+        ],
+        [
+          11,
+          1
+        ],
+        [
+          12,
+          1
+        ],
+        [
+          20,
+          1
+        ],
+        [
+          21,
+          1
+        ],
+        [
+          22,
+          1
+        ],
+        [
+          23,
+          1
+        ],
+        [
+          55,
+          1
+        ],
+        [
+          56,
+          1
+        ],
+        [
+          57,
+          1
+        ],
+        [
+          58,
+          1
+        ],
+        [
+          59,
+          1
+        ],
+        [
+          60,
+          1
+        ],
+        [
+          61,
+          1
+        ],
+        [
+          62,
+          1
+        ],
+        [
+          10,
+          4
+        ],
+        [
+          11,
+          4
+        ],
+        [
+          12,
+          4
+        ],
+        [
+          13,
+          4
+        ],
+        [
+          21,
+          4
+        ],
+        [
+          22,
+          4
+        ],
+        [
+          23,
+          4
+        ],
+        [
+          24,
+          4
+        ],
+        [
+          56,
+          4
+        ],
+        [
+          57,
+          4
+        ],
+        [
+          58,
+          4
+        ],
+        [
+          59,
+          4
+        ],
+        [
+          60,
+          4
+        ],
+        [
+          61,
+          4
+        ],
+        [
+          62,
+          4
+        ],
+        [
+          63,
+          4
+        ],
+        [
+          11,
+          6
+        ],
+        [
+          12,
+          6
+        ],
+        [
+          13,
+          6
+        ],
+        [
+          14,
+          6
+        ],
+        [
+          22,
+          6
+        ],
+        [
+          23,
+          6
+        ],
+        [
+          24,
+          6
+        ],
+        [
+          25,
+          6
+        ],
+        [
+          57,
+          6
+        ],
+        [
+          58,
+          6
+        ],
+        [
+          59,
+          6
+        ],
+        [
+          60,
+          6
+        ],
+        [
+          61,
+          6
+        ],
+        [
+          62,
+          6
+        ],
+        [
+          63,
+          6
+        ],
+        [
+          64,
+          6
+        ]
+      ],
+      "coordinate_grid_spacing_wavelengths": 0.4972,
+      "virtual_channels": 192,
+      "unique_2d_positions": 134,
+      "azimuth_only_positions": 86,
+      "overlap_antenna_pairs_1based": [
+        [
+          13,
+          25
+        ],
+        [
+          14,
+          26
+        ],
+        [
+          15,
+          27
+        ],
+        [
+          16,
+          28
+        ],
+        [
+          29,
+          41
+        ],
+        [
+          30,
+          42
+        ],
+        [
+          31,
+          43
+        ],
+        [
+          32,
+          44
+        ],
+        [
+          45,
+          57
+        ],
+        [
+          46,
+          58
+        ],
+        [
+          47,
+          59
+        ],
+        [
+          48,
+          60
+        ],
+        [
+          61,
+          73
+        ],
+        [
+          62,
+          74
+        ],
+        [
+          63,
+          75
+        ],
+        [
+          64,
+          76
+        ],
+        [
+          77,
+          89
+        ],
+        [
+          78,
+          90
+        ],
+        [
+          79,
+          91
+        ],
+        [
+          80,
+          92
+        ],
+        [
+          93,
+          105
+        ],
+        [
+          94,
+          106
+        ],
+        [
+          95,
+          107
+        ],
+        [
+          96,
+          108
+        ],
+        [
+          109,
+          121
+        ],
+        [
+          110,
+          122
+        ],
+        [
+          111,
+          123
+        ],
+        [
+          112,
+          124
+        ],
+        [
+          125,
+          137
+        ],
+        [
+          126,
+          138
+        ],
+        [
+          127,
+          139
+        ],
+        [
+          128,
+          140
+        ]
+      ]
+    },
+    "tdma": {
+      "tx_hypotheses": 12,
+      "overlap_pairs": 32,
+      "save_doppler_fold_default": false,
+      "hypothesis_selection": "prefix overlap-antenna phase residual minima followed by mode vote",
+      "correction_is_not_cross_sensor_ego_motion_compensation": true
+    },
+    "saved_cube": {
+      "amplitude_shape": [
+        500,
+        128,
+        240
+      ],
+      "elevation_index_shape": [
+        500,
+        128,
+        240
+      ],
+      "axes_order": [
+        "range",
+        "doppler",
+        "azimuth"
+      ],
+      "amplitude": "abs(FFT), not squared power",
+      "elevation": "argmax of separate URA elevation branch; MATLAB 1-based 1..34"
+    },
+    "axes": {
+      "range_m": [
+        1.1044,
+        1.2048,
+        1.3052000000000001,
+        1.4056,
+        1.506,
+        1.6064,
+        1.7068,
+        1.8072000000000001,
+        1.9076,
+        2.008,
+        2.1084,
+        2.2088,
+        2.3092,
+        2.4096,
+        2.5100000000000002,
+        2.6104000000000003,
+        2.7108,
+        2.8112,
+        2.9116,
+        3.012,
+        3.1124,
+        3.2128,
+        3.3132,
+        3.4136,
+        3.5140000000000002,
+        3.6144000000000003,
+        3.7148000000000003,
+        3.8152,
+        3.9156,
+        4.016,
+        4.1164000000000005,
+        4.2168,
+        4.3172,
+        4.4176,
+        4.518,
+        4.6184,
+        4.7188,
+        4.8192,
+        4.9196,
+        5.0200000000000005,
+        5.1204,
+        5.2208000000000006,
+        5.3212,
+        5.4216,
+        5.522,
+        5.6224,
+        5.7228,
+        5.8232,
+        5.9236,
+        6.024,
+        6.1244000000000005,
+        6.2248,
+        6.325200000000001,
+        6.4256,
+        6.526,
+        6.6264,
+        6.7268,
+        6.8272,
+        6.9276,
+        7.0280000000000005,
+        7.1284,
+        7.228800000000001,
+        7.3292,
+        7.429600000000001,
+        7.53,
+        7.6304,
+        7.7308,
+        7.8312,
+        7.9316,
+        8.032,
+        8.1324,
+        8.232800000000001,
+        8.3332,
+        8.4336,
+        8.534,
+        8.6344,
+        8.7348,
+        8.8352,
+        8.9356,
+        9.036,
+        9.1364,
+        9.2368,
+        9.337200000000001,
+        9.4376,
+        9.538,
+        9.6384,
+        9.7388,
+        9.8392,
+        9.9396,
+        10.040000000000001,
+        10.1404,
+        10.2408,
+        10.3412,
+        10.441600000000001,
+        10.542,
+        10.6424,
+        10.7428,
+        10.8432,
+        10.9436,
+        11.044,
+        11.144400000000001,
+        11.2448,
+        11.3452,
+        11.4456,
+        11.546000000000001,
+        11.6464,
+        11.7468,
+        11.8472,
+        11.9476,
+        12.048,
+        12.1484,
+        12.248800000000001,
+        12.3492,
+        12.4496,
+        12.55,
+        12.650400000000001,
+        12.7508,
+        12.8512,
+        12.951600000000001,
+        13.052,
+        13.1524,
+        13.2528,
+        13.353200000000001,
+        13.4536,
+        13.554,
+        13.6544,
+        13.754800000000001,
+        13.8552,
+        13.9556,
+        14.056000000000001,
+        14.1564,
+        14.2568,
+        14.3572,
+        14.457600000000001,
+        14.558,
+        14.6584,
+        14.7588,
+        14.859200000000001,
+        14.9596,
+        15.06,
+        15.160400000000001,
+        15.2608,
+        15.3612,
+        15.4616,
+        15.562000000000001,
+        15.6624,
+        15.7628,
+        15.8632,
+        15.963600000000001,
+        16.064,
+        16.1644,
+        16.2648,
+        16.3652,
+        16.465600000000002,
+        16.566,
+        16.6664,
+        16.7668,
+        16.8672,
+        16.9676,
+        17.068,
+        17.168400000000002,
+        17.2688,
+        17.3692,
+        17.4696,
+        17.57,
+        17.6704,
+        17.7708,
+        17.8712,
+        17.971600000000002,
+        18.072,
+        18.1724,
+        18.2728,
+        18.3732,
+        18.4736,
+        18.574,
+        18.674400000000002,
+        18.7748,
+        18.8752,
+        18.9756,
+        19.076,
+        19.1764,
+        19.2768,
+        19.377200000000002,
+        19.4776,
+        19.578,
+        19.6784,
+        19.7788,
+        19.8792,
+        19.9796,
+        20.080000000000002,
+        20.180400000000002,
+        20.2808,
+        20.3812,
+        20.4816,
+        20.582,
+        20.6824,
+        20.7828,
+        20.883200000000002,
+        20.9836,
+        21.084,
+        21.1844,
+        21.2848,
+        21.3852,
+        21.4856,
+        21.586000000000002,
+        21.6864,
+        21.7868,
+        21.8872,
+        21.9876,
+        22.088,
+        22.1884,
+        22.288800000000002,
+        22.389200000000002,
+        22.4896,
+        22.59,
+        22.6904,
+        22.7908,
+        22.8912,
+        22.991600000000002,
+        23.092000000000002,
+        23.1924,
+        23.2928,
+        23.3932,
+        23.4936,
+        23.594,
+        23.6944,
+        23.794800000000002,
+        23.8952,
+        23.9956,
+        24.096,
+        24.1964,
+        24.2968,
+        24.3972,
+        24.497600000000002,
+        24.598000000000003,
+        24.6984,
+        24.7988,
+        24.8992,
+        24.9996,
+        25.1,
+        25.200400000000002,
+        25.300800000000002,
+        25.4012,
+        25.5016,
+        25.602,
+        25.7024,
+        25.8028,
+        25.903200000000002,
+        26.003600000000002,
+        26.104,
+        26.2044,
+        26.3048,
+        26.4052,
+        26.5056,
+        26.606,
+        26.706400000000002,
+        26.8068,
+        26.9072,
+        27.0076,
+        27.108,
+        27.2084,
+        27.3088,
+        27.409200000000002,
+        27.509600000000002,
+        27.61,
+        27.7104,
+        27.8108,
+        27.9112,
+        28.0116,
+        28.112000000000002,
+        28.212400000000002,
+        28.3128,
+        28.4132,
+        28.5136,
+        28.614,
+        28.7144,
+        28.8148,
+        28.915200000000002,
+        29.0156,
+        29.116,
+        29.2164,
+        29.3168,
+        29.4172,
+        29.5176,
+        29.618000000000002,
+        29.718400000000003,
+        29.8188,
+        29.9192,
+        30.0196,
+        30.12,
+        30.2204,
+        30.320800000000002,
+        30.421200000000002,
+        30.5216,
+        30.622,
+        30.7224,
+        30.8228,
+        30.9232,
+        31.023600000000002,
+        31.124000000000002,
+        31.2244,
+        31.3248,
+        31.4252,
+        31.5256,
+        31.626,
+        31.7264,
+        31.826800000000002,
+        31.927200000000003,
+        32.0276,
+        32.128,
+        32.2284,
+        32.3288,
+        32.4292,
+        32.5296,
+        32.63,
+        32.7304,
+        32.8308,
+        32.931200000000004,
+        33.031600000000005,
+        33.132,
+        33.2324,
+        33.3328,
+        33.4332,
+        33.5336,
+        33.634,
+        33.7344,
+        33.8348,
+        33.9352,
+        34.0356,
+        34.136,
+        34.2364,
+        34.336800000000004,
+        34.437200000000004,
+        34.5376,
+        34.638,
+        34.7384,
+        34.8388,
+        34.9392,
+        35.0396,
+        35.14,
+        35.2404,
+        35.3408,
+        35.4412,
+        35.5416,
+        35.642,
+        35.7424,
+        35.842800000000004,
+        35.943200000000004,
+        36.0436,
+        36.144,
+        36.2444,
+        36.3448,
+        36.4452,
+        36.5456,
+        36.646,
+        36.7464,
+        36.8468,
+        36.9472,
+        37.0476,
+        37.148,
+        37.248400000000004,
+        37.348800000000004,
+        37.449200000000005,
+        37.5496,
+        37.65,
+        37.7504,
+        37.8508,
+        37.9512,
+        38.0516,
+        38.152,
+        38.2524,
+        38.3528,
+        38.4532,
+        38.5536,
+        38.654,
+        38.754400000000004,
+        38.854800000000004,
+        38.9552,
+        39.0556,
+        39.156,
+        39.2564,
+        39.3568,
+        39.4572,
+        39.5576,
+        39.658,
+        39.7584,
+        39.8588,
+        39.9592,
+        40.0596,
+        40.160000000000004,
+        40.260400000000004,
+        40.360800000000005,
+        40.4612,
+        40.5616,
+        40.662,
+        40.7624,
+        40.8628,
+        40.9632,
+        41.0636,
+        41.164,
+        41.2644,
+        41.3648,
+        41.4652,
+        41.5656,
+        41.666000000000004,
+        41.766400000000004,
+        41.8668,
+        41.9672,
+        42.0676,
+        42.168,
+        42.2684,
+        42.3688,
+        42.4692,
+        42.5696,
+        42.67,
+        42.7704,
+        42.8708,
+        42.9712,
+        43.071600000000004,
+        43.172000000000004,
+        43.272400000000005,
+        43.3728,
+        43.4732,
+        43.5736,
+        43.674,
+        43.7744,
+        43.8748,
+        43.9752,
+        44.0756,
+        44.176,
+        44.2764,
+        44.3768,
+        44.4772,
+        44.577600000000004,
+        44.678000000000004,
+        44.778400000000005,
+        44.8788,
+        44.9792,
+        45.0796,
+        45.18,
+        45.2804,
+        45.3808,
+        45.4812,
+        45.5816,
+        45.682,
+        45.7824,
+        45.8828,
+        45.983200000000004,
+        46.083600000000004,
+        46.184000000000005,
+        46.2844,
+        46.3848,
+        46.4852,
+        46.5856,
+        46.686,
+        46.7864,
+        46.8868,
+        46.9872,
+        47.0876,
+        47.188,
+        47.2884,
+        47.3888,
+        47.489200000000004,
+        47.589600000000004,
+        47.690000000000005,
+        47.7904,
+        47.8908,
+        47.9912,
+        48.0916,
+        48.192,
+        48.2924,
+        48.3928,
+        48.4932,
+        48.5936,
+        48.694,
+        48.7944,
+        48.894800000000004,
+        48.995200000000004,
+        49.095600000000005,
+        49.196000000000005,
+        49.2964,
+        49.3968,
+        49.4972,
+        49.5976,
+        49.698,
+        49.7984,
+        49.8988,
+        49.9992,
+        50.0996,
+        50.2,
+        50.3004,
+        50.400800000000004,
+        50.501200000000004,
+        50.601600000000005,
+        50.702,
+        50.8024,
+        50.9028,
+        51.0032,
+        51.1036,
+        51.204
+      ],
+      "azimuth_rad": [
+        1.2301325212271204,
+        1.2072615849802013,
+        1.1856899453636423,
+        1.1652098816472338,
+        1.1456632694269135,
+        1.126926443171501,
+        1.108900525125112,
+        1.0915049859378274,
+        1.0746732078224681,
+        1.05834933805704,
+        1.0424860019055042,
+        1.0270426044212608,
+        1.011984045818309,
+        0.9972797336216701,
+        0.982902811887632,
+        0.9688295519102188,
+        0.9550388649041353,
+        0.9415119080926293,
+        0.9282317632152126,
+        0.9151831718233789,
+        0.9023523155694038,
+        0.8897266324830438,
+        0.8772946622860711,
+        0.8650459153268688,
+        0.8529707608726063,
+        0.8410603313765735,
+        0.8293064400151191,
+        0.8177015093138987,
+        0.8062385090941424,
+        0.7949109022937926,
+        0.7837125974758629,
+        0.7726379070423495,
+        0.7616815103378567,
+        0.7508384209614312,
+        0.7401039577145443,
+        0.7294737187028167,
+        0.7189435581829033,
+        0.7085095658070567,
+        0.69816804796866,
+        0.6879155109944584,
+        0.6777486459647639,
+        0.6676643149728769,
+        0.6576595386602704,
+        0.647731484885571,
+        0.637877458403653,
+        0.6280948914467831,
+        0.6183813351131462,
+        0.6087344514795864,
+        0.5991520063653347,
+        0.5896318626820626,
+        0.5801719743130618,
+        0.5707703804708025,
+        0.5614252004877862,
+        0.5521346290005171,
+        0.5428969314907499,
+        0.5337104401519555,
+        0.5245735500522817,
+        0.5154847155682347,
+        0.5064424470658928,
+        0.49744530780877955,
+        0.4884919110735553,
+        0.4795809174565021,
+        0.47071103235539546,
+        0.46188100361279405,
+        0.453089619308065,
+        0.44433570568661973,
+        0.4356181252158615,
+        0.4269357747582768,
+        0.4182875838529355,
+        0.40967251309741465,
+        0.4010895526228382,
+        0.39253772065533654,
+        0.38401606215778067,
+        0.37552364754614787,
+        0.3670595714753288,
+        0.3586229516895963,
+        0.3502129279333332,
+        0.3418286609179505,
+        0.33346933134124757,
+        0.3251341389557363,
+        0.3168223016827188,
+        0.3085330547691383,
+        0.30026564998444016,
+        0.29201935485487795,
+        0.2837934519328768,
+        0.275587238099237,
+        0.26740002389610823,
+        0.2592311328888056,
+        0.2510799010546694,
+        0.24294567619728494,
+        0.23482781738448952,
+        0.22672569440869295,
+        0.21863868726813046,
+        0.21056618566775026,
+        0.20250758853851955,
+        0.194462303574001,
+        0.18642974678312113,
+        0.17840934205811249,
+        0.17040052075666878,
+        0.1624027212974023,
+        0.15441538876774583,
+        0.14643797454348062,
+        0.13846993591911674,
+        0.130510735748388,
+        0.12255984209416042,
+        0.11461672788708163,
+        0.10668087059233357,
+        0.09875175188387227,
+        0.09082885732556696,
+        0.08291167605867142,
+        0.07499970049508156,
+        0.06709242601585286,
+        0.05918935067446444,
+        0.051289974904337406,
+        0.043393801230122694,
+        0.03550033398228887,
+        0.027609079014549485,
+        0.019719543423679115,
+        0.011831235271272092,
+        0.003943663307008452,
+        -0.003943663307008452,
+        -0.011831235271272092,
+        -0.019719543423679115,
+        -0.027609079014549627,
+        -0.03550033398228887,
+        -0.043393801230122694,
+        -0.051289974904337406,
+        -0.05918935067446444,
+        -0.06709242601585286,
+        -0.07499970049508171,
+        -0.08291167605867142,
+        -0.09082885732556696,
+        -0.09875175188387227,
+        -0.10668087059233357,
+        -0.11461672788708163,
+        -0.12255984209416042,
+        -0.13051073574838815,
+        -0.13846993591911674,
+        -0.14643797454348062,
+        -0.15441538876774583,
+        -0.1624027212974023,
+        -0.17040052075666878,
+        -0.17840934205811262,
+        -0.18642974678312113,
+        -0.194462303574001,
+        -0.20250758853851955,
+        -0.21056618566775026,
+        -0.21863868726813046,
+        -0.2267256944086931,
+        -0.23482781738448952,
+        -0.24294567619728494,
+        -0.2510799010546694,
+        -0.2592311328888056,
+        -0.26740002389610823,
+        -0.275587238099237,
+        -0.2837934519328768,
+        -0.29201935485487795,
+        -0.30026564998444016,
+        -0.3085330547691383,
+        -0.3168223016827188,
+        -0.3251341389557363,
+        -0.33346933134124773,
+        -0.34182866091795067,
+        -0.3502129279333333,
+        -0.35862295168959646,
+        -0.3670595714753287,
+        -0.3755236475461478,
+        -0.38401606215778056,
+        -0.3925377206553365,
+        -0.4010895526228382,
+        -0.40967251309741465,
+        -0.4182875838529355,
+        -0.4269357747582769,
+        -0.4356181252158616,
+        -0.44433570568661984,
+        -0.4530896193080652,
+        -0.4618810036127942,
+        -0.4707110323553956,
+        -0.479580917456502,
+        -0.48849191107355516,
+        -0.4974453078087795,
+        -0.5064424470658927,
+        -0.5154847155682347,
+        -0.5245735500522817,
+        -0.5337104401519555,
+        -0.5428969314907501,
+        -0.5521346290005172,
+        -0.5614252004877863,
+        -0.5707703804708026,
+        -0.580171974313062,
+        -0.5896318626820629,
+        -0.5991520063653346,
+        -0.6087344514795863,
+        -0.618381335113146,
+        -0.6280948914467831,
+        -0.637877458403653,
+        -0.647731484885571,
+        -0.6576595386602704,
+        -0.6676643149728769,
+        -0.6777486459647639,
+        -0.6879155109944584,
+        -0.6981680479686604,
+        -0.708509565807057,
+        -0.7189435581829036,
+        -0.7294737187028167,
+        -0.7401039577145443,
+        -0.7508384209614312,
+        -0.7616815103378567,
+        -0.7726379070423495,
+        -0.7837125974758629,
+        -0.7949109022937926,
+        -0.8062385090941424,
+        -0.8177015093138987,
+        -0.8293064400151193,
+        -0.8410603313765737,
+        -0.8529707608726064,
+        -0.8650459153268686,
+        -0.8772946622860709,
+        -0.8897266324830438,
+        -0.9023523155694038,
+        -0.9151831718233789,
+        -0.9282317632152126,
+        -0.9415119080926293,
+        -0.9550388649041353,
+        -0.9688295519102188,
+        -0.982902811887632,
+        -0.9972797336216703,
+        -1.0119840458183091,
+        -1.027042604421261,
+        -1.042486001905504,
+        -1.0583493380570397,
+        -1.0746732078224681,
+        -1.0915049859378274,
+        -1.108900525125112,
+        -1.126926443171501,
+        -1.1456632694269135,
+        -1.1652098816472338,
+        -1.1856899453636423,
+        -1.2072615849802018,
+        -1.230132521227121
+      ],
+      "elevation_rad": [
+        0.26437479085817017,
+        0.24800358399181896,
+        0.2316999711700022,
+        0.21545883931946253,
+        0.1992752382376721,
+        0.18314436481723118,
+        0.16706154837685205,
+        0.15102223696363953,
+        0.13502198450597838,
+        0.11905643870876848,
+        0.10312132959329494,
+        0.08721245859296689,
+        0.07132568812368797,
+        0.05545693155393058,
+        0.03960214350479325,
+        0.02375731041456372,
+        0.007918441305657355,
+        -0.007918441305657355,
+        -0.023757310414563578,
+        -0.03960214350479325,
+        -0.05545693155393058,
+        -0.07132568812368797,
+        -0.08721245859296674,
+        -0.10312132959329494,
+        -0.11905643870876848,
+        -0.13502198450597838,
+        -0.1510222369636394,
+        -0.16706154837685205,
+        -0.18314436481723118,
+        -0.1992752382376721,
+        -0.21545883931946236,
+        -0.2316999711700022,
+        -0.24800358399181896,
+        -0.26437479085817006
+      ],
+      "doppler_aliased_mps": [
+        -2.948517411732439,
+        -2.9024468271741197,
+        -2.8563762426158004,
+        -2.810305658057481,
+        -2.7642350734991616,
+        -2.7181644889408423,
+        -2.672093904382523,
+        -2.6260233198242036,
+        -2.579952735265884,
+        -2.533882150707565,
+        -2.4878115661492455,
+        -2.441740981590926,
+        -2.3956703970326068,
+        -2.3495998124742874,
+        -2.303529227915968,
+        -2.2574586433576487,
+        -2.2113880587993293,
+        -2.16531747424101,
+        -2.1192468896826906,
+        -2.0731763051243712,
+        -2.027105720566052,
+        -1.9810351360077325,
+        -1.9349645514494132,
+        -1.8888939668910938,
+        -1.8428233823327744,
+        -1.796752797774455,
+        -1.7506822132161357,
+        -1.7046116286578163,
+        -1.658541044099497,
+        -1.6124704595411776,
+        -1.5663998749828583,
+        -1.520329290424539,
+        -1.4742587058662195,
+        -1.4281881213079002,
+        -1.3821175367495808,
+        -1.3360469521912615,
+        -1.289976367632942,
+        -1.2439057830746227,
+        -1.1978351985163034,
+        -1.151764613957984,
+        -1.1056940293996647,
+        -1.0596234448413453,
+        -1.013552860283026,
+        -0.9674822757247066,
+        -0.9214116911663872,
+        -0.8753411066080679,
+        -0.8292705220497485,
+        -0.7831999374914291,
+        -0.7371293529331098,
+        -0.6910587683747904,
+        -0.644988183816471,
+        -0.5989175992581517,
+        -0.5528470146998323,
+        -0.506776430141513,
+        -0.4607058455831936,
+        -0.41463526102487425,
+        -0.3685646764665549,
+        -0.3224940919082355,
+        -0.27642350734991616,
+        -0.2303529227915968,
+        -0.18428233823327744,
+        -0.13821175367495808,
+        -0.09214116911663872,
+        -0.04607058455831936,
+        0.0,
+        0.04607058455831936,
+        0.09214116911663872,
+        0.13821175367495808,
+        0.18428233823327744,
+        0.2303529227915968,
+        0.27642350734991616,
+        0.3224940919082355,
+        0.3685646764665549,
+        0.41463526102487425,
+        0.4607058455831936,
+        0.506776430141513,
+        0.5528470146998323,
+        0.5989175992581517,
+        0.644988183816471,
+        0.6910587683747904,
+        0.7371293529331098,
+        0.7831999374914291,
+        0.8292705220497485,
+        0.8753411066080679,
+        0.9214116911663872,
+        0.9674822757247066,
+        1.013552860283026,
+        1.0596234448413453,
+        1.1056940293996647,
+        1.151764613957984,
+        1.1978351985163034,
+        1.2439057830746227,
+        1.289976367632942,
+        1.3360469521912615,
+        1.3821175367495808,
+        1.4281881213079002,
+        1.4742587058662195,
+        1.520329290424539,
+        1.5663998749828583,
+        1.6124704595411776,
+        1.658541044099497,
+        1.7046116286578163,
+        1.7506822132161357,
+        1.796752797774455,
+        1.8428233823327744,
+        1.8888939668910938,
+        1.9349645514494132,
+        1.9810351360077325,
+        2.027105720566052,
+        2.0731763051243712,
+        2.1192468896826906,
+        2.16531747424101,
+        2.2113880587993293,
+        2.2574586433576487,
+        2.303529227915968,
+        2.3495998124742874,
+        2.3956703970326068,
+        2.441740981590926,
+        2.4878115661492455,
+        2.533882150707565,
+        2.579952735265884,
+        2.6260233198242036,
+        2.672093904382523,
+        2.7181644889408423,
+        2.7642350734991616,
+        2.810305658057481,
+        2.8563762426158004,
+        2.9024468271741197
+      ]
+    },
+    "cfar": {
+      "ra": "square of Doppler-summed amplitude",
+      "training_band_each_side": [
+        10,
+        10
+      ],
+      "guard_band": [
+        0,
+        0
+      ],
+      "actual_ra_training_cells": 440,
+      "ra_os_rank": 300,
+      "pfa_nominal": 0.01,
+      "doppler_training_cells": 16,
+      "doppler_guard_cells": 0,
+      "doppler_os_rank": 12
+    },
+    "internal_channel_calibration": {
+      "source": "D:\\Datasets\\RaDelft\\scripts\\signal_processing_matlab\\DataLoader\\calibrateResults_sen_calib.mat",
+      "sha256": "8e4598f7e331fbda7b0df3210482fdcd9ea4f28bb07d1a024a6ff11d709cd05b",
+      "status": "selected by local Create_Objects.m; ADC reproduction has a documented mismatch to published cube",
+      "RangeMat_TX_RX": [
+        [
+          162.0,
+          161.0,
+          161.0,
+          161.0,
+          161.0,
+          161.0,
+          161.0,
+          161.0,
+          161.0,
+          161.0,
+          161.0,
+          161.0,
+          161.0,
+          161.0,
+          161.0,
+          161.0
+        ],
+        [
+          162.0,
+          162.0,
+          162.0,
+          161.0,
+          161.0,
+          161.0,
+          161.0,
+          162.0,
+          161.0,
+          161.0,
+          161.0,
+          161.0,
+          161.0,
+          160.0,
+          161.0,
+          161.0
+        ],
+        [
+          161.0,
+          161.0,
+          161.0,
+          161.0,
+          161.0,
+          161.0,
+          161.0,
+          161.0,
+          162.0,
+          162.0,
+          161.0,
+          162.0,
+          161.0,
+          161.0,
+          161.0,
+          161.0
+        ],
+        [
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          161.0,
+          161.0,
+          162.0,
+          162.0,
+          162.0,
+          161.0,
+          161.0,
+          162.0,
+          161.0,
+          162.0,
+          162.0
+        ],
+        [
+          162.0,
+          162.0,
+          161.0,
+          162.0,
+          162.0,
+          161.0,
+          161.0,
+          161.0,
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          162.0
+        ],
+        [
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          161.0,
+          161.0,
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          161.0,
+          161.0,
+          162.0,
+          162.0
+        ],
+        [
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          161.0,
+          162.0,
+          161.0,
+          162.0,
+          162.0,
+          161.0,
+          162.0,
+          161.0,
+          161.0,
+          161.0,
+          161.0
+        ],
+        [
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          161.0,
+          162.0,
+          162.0,
+          161.0,
+          161.0
+        ],
+        [
+          161.0,
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          161.0,
+          161.0,
+          161.0,
+          162.0,
+          162.0,
+          161.0,
+          162.0,
+          161.0,
+          161.0,
+          161.0,
+          161.0
+        ],
+        [
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          161.0,
+          161.0,
+          162.0,
+          162.0
+        ],
+        [
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          161.0
+        ],
+        [
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          162.0,
+          162.0
+        ]
+      ],
+      "PeakValMat_real_TX_RX": [
+        [
+          -23635.910021352625,
+          -43713.1538560576,
+          -34720.48207073861,
+          -38470.06558484536,
+          -3456.107830405469,
+          -2217.140469158147,
+          -16672.839351114148,
+          -35419.66086703539,
+          50853.20963033973,
+          44920.798351856676,
+          48802.668151172365,
+          50478.86880833362,
+          -82855.11686814248,
+          -68439.57829795466,
+          -64256.96056950594,
+          -55380.65891771146
+        ],
+        [
+          -52234.20934971343,
+          -40953.11936948942,
+          -27560.50695041975,
+          -56199.408614087006,
+          25328.54864423257,
+          21258.380713709594,
+          12704.964635694225,
+          -20974.218722915226,
+          17329.346196851366,
+          19690.465006796196,
+          17181.32347079754,
+          14518.910134046811,
+          -55253.4869466744,
+          -31911.25705641556,
+          -53128.11144302655,
+          -57775.84367767768
+        ],
+        [
+          -44396.618395938305,
+          -45867.90722193022,
+          -55016.83334213475,
+          -54411.72124935573,
+          49861.73676207351,
+          45903.47708452762,
+          43043.76477662963,
+          43369.778756989,
+          -1088.04922420701,
+          -6165.989710537028,
+          -28774.34622078783,
+          -7929.0358725447095,
+          12974.484647846963,
+          -11959.856365543908,
+          -18849.346228750022,
+          -23648.171431288276
+        ],
+        [
+          -3113.7892284384243,
+          5655.142609067367,
+          14465.823529695106,
+          4925.163021288921,
+          -32277.507820855404,
+          3375.223203436812,
+          -6978.668517963035,
+          -35894.085600345716,
+          29350.91558429153,
+          32242.72938045457,
+          31758.711876846974,
+          36370.62465461038,
+          -52364.93476160337,
+          -45503.710910367154,
+          -26485.019721204113,
+          -27152.45868309349
+        ],
+        [
+          -19500.231684745537,
+          -11825.749658407383,
+          -28663.563195142327,
+          -5313.925137010312,
+          -14172.782916067608,
+          9213.43181750518,
+          156.5718317370107,
+          -5362.550493895484,
+          38119.133544299286,
+          39553.3933139789,
+          41260.079676704394,
+          27528.582889571622,
+          -50253.49713917257,
+          -41799.93753980166,
+          -36677.074497411115,
+          -38748.94449508499
+        ],
+        [
+          -52308.61201373111,
+          -42526.90637477849,
+          -33549.4450616017,
+          -39769.514087842035,
+          32757.728585427125,
+          36023.83373130408,
+          -3616.6002741209522,
+          -12991.468324710222,
+          36051.06341921993,
+          32287.704037767155,
+          41892.519750975356,
+          36918.30042303624,
+          -48840.73530707622,
+          -55041.82698951415,
+          -56023.91045765642,
+          -53721.3027259556
+        ],
+        [
+          40644.89114577005,
+          42720.8083147383,
+          49785.45807496077,
+          55684.579572017916,
+          -52685.27355797692,
+          -38285.32356323393,
+          -43391.672581436505,
+          -43984.180309265896,
+          15238.535419121417,
+          21271.077952323525,
+          38727.87954088919,
+          18100.380377664947,
+          -28384.32722630047,
+          -12215.156654665392,
+          -1989.5701440326563,
+          -1856.375462332387
+        ],
+        [
+          28143.972066763992,
+          30670.1020209949,
+          40205.43308359245,
+          48227.455596211876,
+          -51899.10101369183,
+          -43501.31412029778,
+          -38670.3490578836,
+          -43490.97724357909,
+          26802.48762633102,
+          29214.832910606572,
+          34252.50249659865,
+          39223.650726999775,
+          -4689.66049648702,
+          -1041.0469017521875,
+          -19808.990069661442,
+          -8027.398384321675
+        ],
+        [
+          -40381.75263646787,
+          3532.1365901277923,
+          16603.50645447176,
+          17810.935038441585,
+          -33759.66021644006,
+          -1113.7755940033421,
+          -6433.362468972414,
+          -25356.799582054573,
+          45590.76954497669,
+          44295.62184980305,
+          44092.13676664008,
+          43256.53071848238,
+          -60906.80477507542,
+          -50044.58866428618,
+          -48679.434625975526,
+          -41308.3423771174
+        ],
+        [
+          -25135.000160844505,
+          -35782.80785779335,
+          -47563.29209577067,
+          -51572.78055947683,
+          45980.85868621824,
+          43835.16974860338,
+          42563.706106150144,
+          41277.33061880558,
+          -25215.283628932586,
+          -32182.390619283964,
+          -39698.05880160211,
+          -29454.1537004928,
+          48168.18096024044,
+          31545.14249476466,
+          -11983.261529277439,
+          -14277.621728624586
+        ],
+        [
+          -12831.733818165158,
+          -15487.163720973447,
+          -17667.967802312938,
+          -19337.20721793944,
+          41248.81055753912,
+          39413.64222900671,
+          42945.700270134985,
+          41381.482423805726,
+          -43084.13523503012,
+          -41165.81705095148,
+          -39463.93355640071,
+          -35346.56857053423,
+          33063.159970272936,
+          22989.746396146194,
+          13044.466177386259,
+          35741.03943231859
+        ],
+        [
+          39451.053757264875,
+          31882.128381659517,
+          26587.29148879426,
+          32213.586222017893,
+          -1872.8060716011973,
+          -8081.49441807035,
+          755.8101548324088,
+          16755.25921206915,
+          -33726.25592988786,
+          -24741.8694818149,
+          -35073.92773640381,
+          -36408.80048087956,
+          64844.86024386193,
+          50138.27773760054,
+          48674.44447761006,
+          46615.31388543256
+        ]
+      ],
+      "PeakValMat_imag_TX_RX": [
+        [
+          60175.4477183006,
+          47405.889252524285,
+          56489.412918222595,
+          60169.840386029304,
+          -63286.70608095701,
+          -61139.15440372163,
+          -56891.289848627115,
+          -53905.356715471105,
+          30657.61926141871,
+          28638.3609619863,
+          30063.740003926447,
+          36851.78450362767,
+          -6926.79324907346,
+          13850.59020269208,
+          28983.70754260388,
+          32571.577884635055
+        ],
+        [
+          35543.86128556348,
+          36393.44388728439,
+          45018.05230724027,
+          25223.169999460424,
+          -44977.65700913958,
+          -40194.60697162134,
+          -43311.88834407451,
+          -37526.409010969175,
+          36506.77609292243,
+          39517.089419771466,
+          42598.39660556123,
+          37703.70218139471,
+          -38915.09713407085,
+          -46930.147049411215,
+          -5388.934554920757,
+          -1164.6130526957218
+        ],
+        [
+          -50620.363730220604,
+          -45705.92254992161,
+          -40201.65499659206,
+          -42625.48624463538,
+          7929.5466448145735,
+          430.80144129870655,
+          -5748.539809382112,
+          -14901.80126982974,
+          48817.456193209284,
+          43936.4545958699,
+          37451.1121438991,
+          46185.249092055936,
+          -70217.04281425486,
+          -54414.071748114104,
+          -51964.08228721763,
+          -50996.66221666933
+        ],
+        [
+          57110.70483437111,
+          54683.53819654458,
+          54582.70255211424,
+          58854.63977332272,
+          -38850.53946511098,
+          -40910.07528380708,
+          -40831.64644599227,
+          -20951.345321127785,
+          -6353.618429559175,
+          -4956.348294232029,
+          19900.800952455014,
+          23852.543235990113,
+          29133.786443466823,
+          11616.398184666188,
+          42058.73037858827,
+          42174.79347723119
+        ],
+        [
+          44833.83207169482,
+          48331.689668815394,
+          39483.33200715052,
+          55015.76189531913,
+          -33567.284301233565,
+          -36162.12988462767,
+          -34786.244916781085,
+          -44498.987040069565,
+          8494.700414206853,
+          9871.965959821417,
+          11990.790626212944,
+          10879.196072126124,
+          14583.902843802434,
+          23015.69695577158,
+          32948.027092623925,
+          43006.678752133506
+        ],
+        [
+          23564.15910902097,
+          30234.163137590203,
+          47352.25356392823,
+          57315.4838907754,
+          -40306.992570784096,
+          -38088.625958276694,
+          -45227.012882206946,
+          -33896.80974872005,
+          32348.679601137403,
+          33222.892980816774,
+          34699.83699081754,
+          30244.454857758785,
+          -45380.904507614,
+          -31327.139856256974,
+          16237.091529183523,
+          20746.94603279946
+        ],
+        [
+          42541.3196035774,
+          34490.666900409014,
+          22974.516005467434,
+          32637.62727360682,
+          3094.455024737777,
+          -26612.702959461763,
+          17242.60982148852,
+          901.253781381827,
+          -51162.85058198354,
+          -36788.74434938075,
+          -20305.543195553924,
+          -42717.51411786476,
+          60698.67698587131,
+          54862.95515642376,
+          56597.076256039334,
+          58548.58141777299
+        ],
+        [
+          45863.628176068756,
+          36415.087511713224,
+          29401.973693640815,
+          35548.9665215462,
+          4177.9736711507785,
+          -8317.531573837517,
+          -314.5755037579813,
+          17834.162922505762,
+          -32823.327180098146,
+          -29006.369810123717,
+          -26256.842245455697,
+          -9820.785646022,
+          61756.8364129964,
+          50498.14953679192,
+          41008.23208137755,
+          53406.94838559144
+        ],
+        [
+          44971.90751817569,
+          56997.982401787434,
+          58461.310167877775,
+          63229.12796405304,
+          -35105.30550246486,
+          -45980.77205332775,
+          -41344.53993324186,
+          -35607.89334814099,
+          -7194.455248078422,
+          -4656.543150223819,
+          15760.450791907904,
+          -5897.691973232093,
+          6307.597262918074,
+          17701.025895143674,
+          30342.312810460306,
+          44319.281844923615
+        ],
+        [
+          -45432.22104717416,
+          -42751.525981998915,
+          -34973.65612788394,
+          -42740.924370705165,
+          15618.068335133052,
+          16445.446316724527,
+          -1156.0948222797106,
+          -6272.441857381532,
+          31204.986632359803,
+          28795.433968116806,
+          29614.247688887277,
+          26248.356451638894,
+          -43988.58339953626,
+          -41928.79358322148,
+          -44286.37833499948,
+          -50788.77158028747
+        ],
+        [
+          -59515.48654614363,
+          -53191.286662373204,
+          -47869.64060522346,
+          -55403.23501155917,
+          22367.940873710264,
+          27201.336514028735,
+          21535.381678768055,
+          6735.911250626298,
+          14821.725341280964,
+          7542.7231446331225,
+          8547.649900106233,
+          16579.562664852594,
+          -42920.096054577676,
+          -43834.75071429918,
+          -40712.53629834274,
+          -40588.21507663904
+        ],
+        [
+          -36733.03131563621,
+          -36337.07019799945,
+          -44332.622500474856,
+          -56725.4530143349,
+          46660.60584377062,
+          42465.52308332423,
+          36237.78102579092,
+          34628.56808914326,
+          -27433.469845405554,
+          -24503.93290662291,
+          -27804.312118639646,
+          -27820.872700124797,
+          11356.64817096887,
+          -13942.77948349696,
+          -21351.71630044999,
+          -18869.17828390611
+        ]
+      ],
+      "phase_only": true,
+      "reference_physical_tx": 12,
+      "reference_rx": 1,
+      "calibration_interpolation": 5
+    },
+    "velocity": "Aliased Doppler unless a validated DopplerFold is supplied; not object absolute ground velocity"
+  },
+  "timing": {
+    "default_offset_ns": 0,
+    "clock_corrections_applied": false,
+    "matching": "Nearest integer-nanosecond timestamp; retain signed deltas",
+    "radar_lidar_dt_ms_range": [
+      23.073,
+      49.237
+    ],
+    "motion_compensation": "Per-point LiDAR deskew to header and camera/radar carrier alignment using same reference-scan constant SE3 twist",
+    "per_point_deskew": true,
+    "reason": "Recover approximate times from organized firing order; raw export omits exact point timestamps",
+    "ego_time_offset_candidates": "See ego_experiments.json and imu_rotation_experiment.json; not adopted as hardware clock corrections",
+    "motion_file": "cache/motion_samples.npz",
+    "motion_direction": "transforms[i] = T_lidar_at_header_i_plus_1_from_lidar_at_header_i",
+    "motion_sha256": "feabc65098c3ca73c33544286a535d9f0488eee97f70655c169608e5150a3a51"
+  },
+  "rejected_refinements": {
+    "radar_planar": {
+      "parameters": [
+        -0.4429409667197072,
+        -0.06674440887074885,
+        0.25010538912533553
+      ],
+      "objective": 0.7382498636043252,
+      "success": true,
+      "evaluations": 113
+    },
+    "radar_six_dof": {
+      "parameters": [
+        1.4975169624801812,
+        0.629317776160159,
+        -0.4146382945430534,
+        -0.09651816605131482,
+        0.2623466995980921,
+        -0.14605444544134244
+      ],
+      "objective": 1.262347021260441,
+      "success": true,
+      "evaluations": 339
+    },
+    "reason": "No holdout improvement of fixed extrinsics after scan-level motion compensation; estimates depend on time block and height selection",
+    "imu_rotation": "Rotation-only hand-eye unstable across blocks; not applied",
+    "camera_unconstrained_six_dof_v4": "Full six-DOF fit with elevated sign worsened time/target vertical checks; not deployed. See full_pose_fit.json."
+  },
+  "limitations": [
+    "No surveyed multi-sensor control targets; NN distances are cross-modal consistency statistics, not absolute calibration accuracy.",
+    "Radar roll/pitch/translation defaults remain physical assumptions; 3D radar errors and multipath are not eliminated by a fixed matrix.",
+    "Ego height/roll/pitch are explicitly unknown; full body SE(3) is unavailable.",
+    "Effective firing phase and fixed extrinsics are estimated jointly from natural features; no survey-grade accuracy claim.",
+    "Constant-twist ego-motion deskew does not correct independently moving objects or unknown camera exposure/readout timing.",
+    "Display occlusion rejection changes only the camera review subset, never the full 3D cloud or calibration residuals.",
+    "v4 corrects the systematic far vertical drift; near-left plate correspondence has about 11px vertical residual and elevated sign about 7px. Not zero-error or surveyed calibration.",
+    "Plate horizontal centroids can be biased by partial reflectivity; report u/v separately. Holdouts informed candidate selection.",
+    "Camera revision does not recalibrate radar or unknown ego height/roll/pitch. Their existing provisional status remains."
+  ],
+  "lidar_firing_timing": {
+    "model": "uniform_firing_order_from_organized_cloud",
+    "channels_per_firing": 128,
+    "nominal_firings_per_scan": 1800,
+    "scan_duration_ns": 100000000,
+    "first_firing_offset_ns": -114983984,
+    "formula": "t_point = lidar_header_ns + first_firing_offset_ns + (floor(raw_flat_index / 128) + 0.5) / actual_raw_firing_rows * scan_duration_ns",
+    "incomplete_scan_policy": "For <=1 percent row-count deviation, normalize actual firing rows over scan duration. Reject larger deviations. Do not fabricate missing returns.",
+    "observed_count_exceptions": [
+      {
+        "frame_index": 2463,
+        "actual_firing_rows": 1794,
+        "nominal_firing_rows": 1800,
+        "possible_missing_records": 768,
+        "max_additional_time_approximation_ns": 333334
+      }
+    ],
+    "reference": "deskew raw XYZ to the LiDAR header time before applying sensor transforms",
+    "evidence": "Raw azimuth/firing order preserved; jointly fitted on stationary pole track. Effective phase combines stamp reference and unseparated constant latency.",
+    "limitation": "Recovered approximate firing timing, not original packet timestamps. Per-channel microsecond offsets unavailable. Do not generalize to other scenes without validation."
+  },
+  "previous_radar_validation_v2": {
+    "uncompensated_baseline": {
+      "frames": 48,
+      "bev": {
+        "median": 0.6926324550357957,
+        "mean": 0.9291619341762032,
+        "p90": 2.153319306970564,
+        "p95": 2.932803422750259,
+        "fraction_lt_0_5": 0.5519603579077418,
+        "fraction_lt_1": 0.770177133903915,
+        "capped_mse_2m": 0.8481256294736609
+      },
+      "xyz": {
+        "median": 1.0062604068001033,
+        "mean": 1.2859807244445813,
+        "p90": 2.8492598556026913,
+        "p95": 3.5829742217750287,
+        "fraction_lt_0_5": 0.33370773699449807,
+        "fraction_lt_1": 0.6261130209186081,
+        "capped_mse_2m": 1.310313961721794
+      }
+    },
+    "compensated_baseline": {
+      "frames": 48,
+      "bev": {
+        "median": 0.41449177142715804,
+        "mean": 0.7532978714261299,
+        "p90": 1.9278214687931126,
+        "p95": 2.7459739569568122,
+        "fraction_lt_0_5": 0.6234490189411361,
+        "fraction_lt_1": 0.7996028456817618,
+        "capped_mse_2m": 0.7265967434788297
+      },
+      "xyz": {
+        "median": 0.7253160406976106,
+        "mean": 1.1098332441483814,
+        "p90": 2.64913632301117,
+        "p95": 3.4185617930105483,
+        "fraction_lt_0_5": 0.41009139377500764,
+        "fraction_lt_1": 0.6518735202251033,
+        "capped_mse_2m": 1.193993612855488
+      }
+    },
+    "compensated_planar": {
+      "frames": 48,
+      "bev": {
+        "median": 0.42050084520041126,
+        "mean": 0.759376712194113,
+        "p90": 1.9192507970584407,
+        "p95": 2.7523569416267883,
+        "fraction_lt_0_5": 0.6187907186862854,
+        "fraction_lt_1": 0.8008034348636303,
+        "capped_mse_2m": 0.729675938927619
+      },
+      "xyz": {
+        "median": 0.7294206494418701,
+        "mean": 1.1124406448905912,
+        "p90": 2.637895268971255,
+        "p95": 3.4301634978145628,
+        "fraction_lt_0_5": 0.4081335229393248,
+        "fraction_lt_1": 0.6541238357399333,
+        "capped_mse_2m": 1.1940914253247439
+      }
+    },
+    "compensated_full": {
+      "frames": 48,
+      "bev": {
+        "median": 0.4253204017199854,
+        "mean": 0.7620458411533151,
+        "p90": 1.9165015396900948,
+        "p95": 2.7532861075182073,
+        "fraction_lt_0_5": 0.6144742898110745,
+        "fraction_lt_1": 0.8011408075437777,
+        "capped_mse_2m": 0.7309221230623423
+      },
+      "xyz": {
+        "median": 0.7215358600258753,
+        "mean": 1.090337171880627,
+        "p90": 2.5520618213473587,
+        "p95": 3.338070501105428,
+        "fraction_lt_0_5": 0.4026665996730527,
+        "fraction_lt_1": 0.6642471691927584,
+        "capped_mse_2m": 1.1617419166118454
+      }
+    },
+    "scope": "Historical v2 scan-level results, not re-certified after v3 LiDAR deskew; radar DOFs remain provisional."
+  }
+}

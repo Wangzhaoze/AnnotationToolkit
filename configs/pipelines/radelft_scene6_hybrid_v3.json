@@ -1,0 +1,35 @@
+{
+  "version": 3,
+  "scene": "Scene6",
+  "sequence_id": "74a46371-f4dd-53d5-b3dd-ab8f6949477a",
+  "annotation_root": "D:/Datasets/RaDelft/annotation_v1",
+  "run_id": "hybrid_lidar_v3",
+  "input_score_threshold": 0.5,
+  "reuse_verified_detections": true,
+  "routes": {
+    "pvrcnn_kitti": ["car", "pedestrian", "bicycle"],
+    "nuscenes32": ["bus", "van", "motorcycle"]
+  },
+  "nuscenes_input_run": "detection_runs/Scene6/nuscenes32_all_v2",
+  "odometry": "odometry/Scene6/lidar_tracking_v1/poses.npz",
+  "calibration": "calibration/Scene6/calibration.json",
+  "tracker": {
+    "trajectory_yaw_smoothing": true,
+    "yaw_window_seconds": 0.5,
+    "yaw_trajectory_weight": 0.35,
+    "max_range_m": 65,
+    "backfill_frames": 50,
+    "forward_frames": 20,
+    "max_fill_gap_frames": 30,
+    "class_size_bounds": {"Vehicle": [[1.4,0.65,0.55],[25,3.6,4.8]], "Bicycle": [[0.45,0.18,0.55],[4.5,2.5,3.0]]},
+    "class_speed_limits": {"Vehicle":35,"Bicycle":35}
+  },
+  "merge": {"specialist_priority": true, "intersection_over_smaller_volume":0.6, "retain_conflicts":true},
+  "camera": {
+    "models": ["yolo26l_2d_detection","yolo26l_2d_segmentation","sam3_text_7_segmentation"],
+    "sam3_prompts": ["car","person","bicycle","bus","van","motorcycle","truck"],
+    "smoke_frames": [408,610,662,663,1000,1600,2200,2670],
+    "used_for_track_association": false,
+    "used_for_anomaly_detection": false
+  }
+}

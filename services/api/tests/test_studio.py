@@ -1,0 +1,217 @@
+import json, math, sqlite3, tempfile, unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+from scipy.spatial.transform import Rotation
+
+from app.services.annotation_store import AnnotationStore
+from app.services.camera_review import CameraReviewService
+from app.services.camera_review_geometry import fingerprint
+from app.services.studio import StudioConflict, StudioService
+from app.services.studio_geometry import box_from_cluster, fit_to_points, from_world, to_world, xyz
+
+FRAMES = 6
+
+
+def box(i, track='T1', x=12.0, cls='car'):
+    return dict(id=f'{track}-{i}', class_name=cls, score=.9, center=dict(x=x + i, y=0., z=0.), size=dict(x=4., y=2., z=1.6), yaw=0., roll=0., pitch=0.,
+                source_stage='detected', source_model='detector', track_id=track, world_frame='map', tracking=dict(origin='measurement', point_support=dict(points=50)))
+
+
+class FakeAdapter:
+    def __init__(self, poses):
+        self._tracking_poses = poses; self._tracking_pose_review = np.zeros(len(poses), bool)
+
+    def _load_tracking_odometry(self):
+        pass
+
+    def get_tracking_pose_info(self, index):
+        return dict(world_frame='map')
+
+
+class FakeRegistry:
+    def __init__(self, poses):
+        self.adapter = FakeAdapter(poses)
+
+    def get(self, sid):
+        return SimpleNamespace(adapter=self.adapter)
+
+    def get_summary(self, sid):
+        return SimpleNamespace(total_frames=FRAMES, model_dump=lambda: dict(id=sid, total_frames=FRAMES))
+
+
+class GeometryTest(unittest.TestCase):
+    def test_grow_anchors_the_visible_face(self):
+        b = box(0); rng = np.random.default_rng(0)
+        # Only the near (sensor-facing) rear face is visible, but it is wider than the box.
+        pts = np.column_stack([np.full(80, 10.1), rng.uniform(-1.4, 1.4, 80), rng.uniform(-.7, .7, 80)])
+        fitted = fit_to_points(b, pts, 'grow')
+        self.assertGreater(fitted['size']['y'], 2.6); self.assertAlmostEqual(fitted['size']['x'], 4.0)
+        self.assertLess(abs(fitted['center']['x'] - fitted['size']['x'] / 2 - 10.05), .1)
+
+    def test_keep_moves_without_resizing(self):
+        b = box(0); pts = np.column_stack([np.linspace(14.5, 18.5, 60), np.full(60, 3.), np.linspace(-.7, .7, 60)])
+        fitted = fit_to_points(b, pts, 'keep')
+        # A flat wall of returns at y=3 is the near face; the box extends away from the sensor.
+        self.assertEqual(fitted['size'], b['size']); self.assertAlmostEqual(fitted['center']['y'] - 1.0, 2.95, places=3)
+
+    def test_cluster_box_uses_class_prior_and_point_orientation(self):
+        rng = np.random.default_rng(1); angle = .5; along = rng.uniform(-1.5, 1.5, 200)
+        pts = np.column_stack([20 + along * math.cos(angle), 4 + along * math.sin(angle), rng.uniform(-.6, .6, 200)])
+        b = box_from_cluster(pts, 'car', reference_yaw=.4)
+        self.assertLess(abs(b['yaw'] - angle), .06); self.assertGreaterEqual(b['size']['x'], 4.39)
+
+    def test_world_roundtrip(self):
+        pose = np.eye(4); pose[:3, :3] = Rotation.from_euler('xyz', [.05, -.02, 1.1]).as_matrix(); pose[:3, 3] = [5, -3, 1]
+        b = dict(box(0), yaw=.3, roll=.01, pitch=.02); w = to_world(pose, b); back = from_world(pose, w['world_center'], w['world_rotation_xyzw'])
+        np.testing.assert_allclose(xyz(back['center']), xyz(b['center']), atol=1e-9); self.assertAlmostEqual(back['yaw'], .3)
+
+
+class StudioEditsTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); root = Path(self.tmp.name); self.sid = 'seq'
+        self.store = AnnotationStore(str(root / 'annotations')); self.base = root / 'annotations/seq/tracking_runs/base'; (self.base / 'frames').mkdir(parents=True)
+        self.poses = np.repeat(np.eye(4)[None], FRAMES, axis=0)
+        for i in range(FRAMES):
+            self.poses[i, :3, 3] = [2. * i, 0, 0]
+        for i in range(FRAMES):
+            boxes = [box(i)] + ([box(i, 'T2', x=30, cls='pedestrian')] if i < 2 else [])
+            for b in boxes:
+                b.update(to_world(self.poses[i], b))
+            (self.base / 'frames' / f'{i:06d}.json').write_text(json.dumps(dict(frame_index=i, annotations=boxes, annotations_2d=[])))
+        (self.base / 'run.json').write_text(json.dumps(dict(status='complete'))); (root / 'annotations/seq/active_layer.json').write_text(json.dumps(dict(run_id='base')))
+        self.originals = {p.name: p.read_bytes() for p in (self.base / 'frames').iterdir()}
+        # Camera review run with one problem issue on T1 in frame 2.
+        run = root / 'camera_review_runs/seq/review'; (run / 'analysis/a').mkdir(parents=True)
+        cfg = dict(run_id='review', input_tracking_run='base', poses='poses.npz', prompts=['car', 'person'])
+        (run / 'config.json').write_text(json.dumps(dict(config=cfg))); (run / 'active_analysis.json').write_text(json.dumps(dict(path='analysis/a/review.sqlite', status='complete')))
+        db = sqlite3.connect(run / 'analysis/a/review.sqlite')
+        db.executescript('CREATE TABLE issues(id TEXT PRIMARY KEY,frame_index INTEGER,track_id TEXT,class_name TEXT,category TEXT,issue_type TEXT,payload TEXT);'
+                         'CREATE TABLE tracks(track_id TEXT PRIMARY KEY,category TEXT,good_views INTEGER,payload TEXT);')
+        b = json.loads((self.base / 'frames/000002.json').read_text())['annotations'][0]
+        row = dict(id='issue2', frame_index=2, annotation_id=b['id'], track_id='T1', class_name='car', category='problem', issue_types=['undersized_box'],
+                   annotation_hash=fingerprint(b), metrics=dict(score=.9), reasons=[])
+        db.execute('INSERT INTO issues VALUES(?,?,?,?,?,?,?)', ('issue2', 2, 'T1', 'car', 'problem', 'undersized_box', json.dumps(row))); db.commit(); db.close()
+        self.review = CameraReviewService(self.store)
+        self.studio = StudioService(self.store, FakeRegistry(self.poses), self.review, 'http://worker')
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def assert_originals(self):
+        self.assertEqual({p.name: p.read_bytes() for p in (self.base / 'frames').iterdir()}, self.originals)
+
+    def frame(self, i):
+        return {b['id']: b for b in self.studio.frame_boxes(self.sid, i)['boxes']}
+
+    def test_edit_goes_to_child_layer_and_undo_redo_restore(self):
+        rev = self.frame(2)['T1-2']['_rev']
+        r = self.studio.edit(self.sid, dict(kind='edit', label='move', issue_ids=['issue2'],
+                                            changes=[dict(frame_index=2, ops=[dict(op='update', id='T1-2', rev=rev, set=dict(center=dict(x=20, y=1, z=0)))])]))
+        self.assertEqual(r['layer'], 'base_camera_review'); self.assert_originals()
+        edited = self.frame(2)['T1-2']
+        self.assertEqual(edited['source_stage'], 'manual'); self.assertTrue(edited['track_locked'])
+        self.assertAlmostEqual(edited['world_center']['x'], 24.0)  # pose translation x=4 at frame 2
+        self.assertEqual(self.review.issue(self.sid, 'issue2')[0]['review_status'], 'resolved')
+        self.studio.undo(self.sid, r['action_id'])
+        self.assertEqual(self.frame(2)['T1-2']['center']['x'], 14.); self.assertEqual(self.review.issue(self.sid, 'issue2')[0]['review_status'], 'pending')
+        self.studio.redo(self.sid, r['action_id']); self.assertEqual(self.frame(2)['T1-2']['center']['x'], 20)
+        self.assertEqual(self.review.issue(self.sid, 'issue2')[0]['review_status'], 'resolved'); self.assert_originals()
+
+    def test_stale_revision_is_refused(self):
+        with self.assertRaises(StudioConflict):
+            self.studio.edit(self.sid, dict(changes=[dict(frame_index=2, ops=[dict(op='delete', id='T1-2', rev='old')])]))
+        self.assertIn('T1-2', self.frame(2))
+
+    def test_undo_refuses_to_overwrite_a_newer_edit(self):
+        first = self.studio.edit(self.sid, dict(changes=[dict(frame_index=1, ops=[dict(op='update', id='T1-1', set=dict(size=dict(x=5, y=2, z=1.6)))])]))
+        self.studio.edit(self.sid, dict(changes=[dict(frame_index=1, ops=[dict(op='update', id='T1-1', set=dict(yaw=.2))])]))
+        with self.assertRaises(StudioConflict):
+            self.studio.undo(self.sid, first['action_id'])
+
+    def test_track_class_and_delete_ops_cover_every_frame(self):
+        r = self.studio.edit(self.sid, dict(kind='apply_suggestion', track_ops=[dict(op='set_class', track_id='T1', class_name='van')]))
+        self.assertEqual(len(r['frames']), FRAMES); self.assertTrue(all(self.frame(i)['T1-%d' % i]['class_name'] == 'van' for i in range(FRAMES)))
+        d = self.studio.edit(self.sid, dict(kind='delete_track', track_ops=[dict(op='delete', track_id='T2')], resolve_tracks=['T2']))
+        self.assertEqual(d['frames'], [0, 1]); self.assertNotIn('T2-0', self.frame(0))
+        self.studio.undo(self.sid, d['action_id']); self.assertIn('T2-0', self.frame(0)); self.assert_originals()
+
+    def test_static_track_keeps_one_map_pose_in_every_frame(self):
+        # Pin T1 to its frame-3 map pose; the ego moves 2 m per frame, so LiDAR x must fall by 2 m per frame.
+        ref = self.frame(3)['T1-3']; w = xyz(ref['world_center']).tolist(); q = Rotation.from_euler('z', .4).as_quat().tolist()
+        r = self.studio.edit(self.sid, dict(kind='edit', track_ops=[dict(op='set_static', track_id='T1', w=w, q=q, skip_frames=[5])]))
+        self.assertEqual(r['frames'], [0, 1, 2, 3, 4])
+        for i in range(5):
+            b = self.frame(i)['T1-%d' % i]
+            self.assertAlmostEqual(b['center']['x'], w[0] - 2 * i, places=6); self.assertAlmostEqual(b['yaw'], .4, places=6)
+            self.assertEqual(b['motion_state'], 'static'); np.testing.assert_allclose(xyz(b['world_center']), w, atol=1e-9)
+        self.assertNotIn('motion_state', self.frame(5)['T1-5'])
+        m = self.studio.edit(self.sid, dict(track_ops=[dict(op='set_motion', track_id='T1', motion='dynamic')]))
+        self.assertEqual(self.frame(0)['T1-0']['motion_state'], 'dynamic'); self.assertAlmostEqual(self.frame(0)['T1-0']['center']['x'], w[0])
+        with self.assertRaises(ValueError):
+            self.studio.edit(self.sid, dict(track_ops=[dict(op='set_motion', track_id='T1', motion='parked')]))
+        self.studio.undo(self.sid, m['action_id']); self.studio.undo(self.sid, r['action_id']); self.assert_originals()
+        self.assertEqual(self.frame(0)['T1-0']['center']['x'], 12.)
+
+    def test_static_object_is_filled_where_it_is_seen(self):
+        # T2 exists in frames 0-1. Pinned at its frame-0 map pose (world x=30), it sits at LiDAR x = 30 - 2f.
+        w = [30., 0., 0.]; q = [0., 0., 0., 1.]; size = dict(x=4., y=2., z=1.6)
+        seen = {2, 3}  # returns inside the box only in frames 2 and 3
+        self.studio._points = lambda sid, f: np.array([[30 - 2 * f + .5, .2, 0.]] * 5 if f in seen else [[0., 0., 0.]])
+        span = self.studio.static_span(self.sid, 'T2', w, q, size)
+        self.assertEqual(span['fill'], [2, 3]); self.assertEqual(span['hidden'], 2); self.assertEqual(span['existing'], 2)
+        r = self.studio.edit(self.sid, dict(track_ops=[dict(op='set_static', track_id='T2', w=w, q=q, size=size, class_name='pedestrian', fill_frames=span['fill'])]))
+        self.assertEqual(r['frames'], [0, 1, 2, 3])
+        for f in range(4):
+            b = next(b for b in self.frame(f).values() if b['track_id'] == 'T2')
+            self.assertAlmostEqual(b['center']['x'], 30 - 2 * f); self.assertEqual(b['motion_state'], 'static')
+        self.assertEqual(self.frame(3)['T2-studio-000003']['source_stage'], 'static_fill')
+        self.studio.undo(self.sid, r['action_id']); self.assertFalse(any(b['track_id'] == 'T2' for b in self.frame(3).values())); self.assert_originals()
+        # Pinned at world x=24, T2 lands on T1 in frame 4 (both at LiDAR x=16): reported, not filled.
+        self.studio._points = lambda sid, f: np.array([[24 - 2 * f, 0., 0.]] * 5)
+        crowded = self.studio.static_span(self.sid, 'T2', [24., 0., 0.], q, size)
+        self.assertEqual(crowded['fill'], [2, 3, 5]); self.assertEqual(crowded['overlaps'], {'T1': [4]})
+
+    def test_interpolation_follows_world_motion_between_keyframes(self):
+        self.studio.edit(self.sid, dict(track_ops=[dict(op='delete', track_id='T1', frames=[2, 3])]))
+        r = self.studio.edit(self.sid, dict(track_ops=[dict(op='interpolate', track_id='T1', **{'from': 1, 'to': 4})]))
+        self.assertEqual(r['frames'], [2, 3])
+        for i in (2, 3):
+            b = next(b for b in self.frame(i).values() if b['track_id'] == 'T1')
+            # World x grows by 3 m per frame (1 m object + 2 m ego); in LiDAR coordinates by 1 m.
+            self.assertAlmostEqual(b['center']['x'], 12 + i, places=6); self.assertEqual(b['source_stage'], 'interpolated')
+
+    def test_keyframes_and_interpolation_are_one_undoable_action(self):
+        k0 = dict(class_name='car', track_id='M1', id='M1-0', center=dict(x=20, y=5, z=0), size=dict(x=4, y=2, z=1.5), yaw=0.)
+        k3 = dict(k0, id='M1-3', center=dict(x=17, y=5, z=0))  # map x: 20 at frame 0, 23 at frame 3
+        r = self.studio.edit(self.sid, dict(kind='add_track', changes=[dict(frame_index=0, ops=[dict(op='add', box=k0)]), dict(frame_index=3, ops=[dict(op='add', box=k3)])],
+                                            interpolate=[{'track_id': 'M1', 'from': 0, 'to': 3}]))
+        self.assertEqual(r['frames'], [0, 1, 2, 3])
+        self.assertAlmostEqual(next(b for b in self.frame(1).values() if b['track_id'] == 'M1')['center']['x'], 19)
+        self.studio.undo(self.sid, r['action_id'])
+        self.assertFalse(any(b['track_id'] == 'M1' for i in range(4) for b in self.frame(i).values())); self.assert_originals()
+
+    def test_adding_a_duplicate_track_in_a_frame_is_rejected(self):
+        with self.assertRaises(ValueError):
+            self.studio.edit(self.sid, dict(changes=[dict(frame_index=0, ops=[dict(op='add', box=dict(class_name='car', track_id='T1', center=dict(x=1, y=1, z=0), size=dict(x=4, y=2, z=1.5)))])]))
+
+    def test_index_tracks_short_track_check_and_cases(self):
+        tracks = {t['track_id']: t for t in self.studio.tracks(self.sid)}
+        self.assertEqual(tracks['T1']['count'], FRAMES); self.assertEqual(tracks['T2']['count'], 2)
+        cases = self.studio.cases(self.sid)['items']
+        self.assertEqual({c['id'] for c in cases}, {'cam:T1', 'lidar:short_track:T2:0'})
+        self.assertEqual(next(c for c in cases if c['id'] == 'cam:T1')['keyframe']['frame_index'], 2)
+        r = self.studio.edit(self.sid, dict(kind='ignore', case_ids=['lidar:short_track:T2:0']))
+        self.assertNotIn('lidar:short_track:T2:0', {c['id'] for c in self.studio.cases(self.sid)['items']})
+        self.studio.undo(self.sid, r['action_id']); self.assertIn('lidar:short_track:T2:0', {c['id'] for c in self.studio.cases(self.sid)['items']})
+
+    def test_index_sees_edits_immediately(self):
+        self.studio.tracks(self.sid)
+        self.studio.edit(self.sid, dict(track_ops=[dict(op='relabel', track_id='T2', new_track_id='T9')]))
+        ids = {t['track_id'] for t in self.studio.tracks(self.sid)}
+        self.assertIn('T9', ids); self.assertNotIn('T2', ids)
+
+
+if __name__ == '__main__':
+    unittest.main()

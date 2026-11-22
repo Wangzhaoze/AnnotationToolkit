@@ -3,6 +3,7 @@ const MENUS = [
   { id: "show", label: "Show" },
   { id: "auto-labeling", label: "Auto Labeling" },
   { id: "manual-labeling", label: "Manual Labeling" },
+  { id: "camera-review", label: "Camera Review" },
   { id: "export", label: "Export" },
   { id: "help", label: "Help" }
 ];

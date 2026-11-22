@@ -9,6 +9,9 @@
 from __future__ import annotations
 
 import json
+import base64
+import os
+from uuid import uuid4
 from collections import OrderedDict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -25,6 +28,13 @@ class AnnotationStore:
         self._known_frames: dict[str, set[int]] = {}
         self._detection_completed_frames: dict[str, set[int]] = {}
         self._max_cached_frames = 12
+        self._active_layers = {}
+        self.listeners = []
+
+    def notify_write(self, sequence_id: str | None, frame_index: int | None = None) -> None:
+        """Tell indexes that a frame (or, with None, everything) changed."""
+        for listener in list(self.listeners):
+            listener(sequence_id, frame_index)
 
     def set_root(self, root: str) -> None:
         self.root = Path(root)
@@ -32,6 +42,8 @@ class AnnotationStore:
         self._cache.clear()
         self._known_frames.clear()
         self._detection_completed_frames.clear()
+        self._active_layers.clear()
+        self.notify_write(None)
 
     def _sequence_root(self, sequence_id: str) -> Path:
         return self.root / sequence_id
@@ -40,7 +52,82 @@ class AnnotationStore:
         return self._sequence_root(sequence_id) / "manifest.json"
 
     def _frame_path(self, sequence_id: str, frame_index: int) -> Path:
+        layer = self._active_layer(sequence_id)
+        visited = set()
+        while layer and layer not in visited:
+            visited.add(layer)
+            root = self._sequence_root(sequence_id) / 'tracking_runs' / layer
+            candidate = root / 'frames' / f'{frame_index:06d}.json'
+            if candidate.is_file():
+                return candidate
+            manifest = root / 'run.json'
+            layer = json.loads(manifest.read_text()).get('parent_layer') if manifest.is_file() else None
         return self._sequence_root(sequence_id) / "frames" / f"{frame_index:06d}.json"
+
+    def _active_layer(self, sequence_id: str):
+        if sequence_id not in self._active_layers:
+            pointer = self._sequence_root(sequence_id) / 'active_layer.json'
+            self._active_layers[sequence_id] = json.loads(pointer.read_text()).get('run_id') if pointer.is_file() else None
+        return self._active_layers[sequence_id]
+
+    def _write_frame_path(self, sequence_id: str, frame_index: int) -> Path:
+        layer = self._active_layer(sequence_id)
+        if layer:
+            return self._sequence_root(sequence_id) / 'tracking_runs' / layer / 'frames' / f'{frame_index:06d}.json'
+        return self._sequence_root(sequence_id) / 'frames' / f'{frame_index:06d}.json'
+
+    def get_detection_source_annotations(self, sequence_id: str, frame_index: int) -> list[Box3D]:
+        pointer=self._sequence_root(sequence_id)/'detection_source.json'
+        if pointer.is_file():
+            source=json.loads(pointer.read_text(encoding='utf-8'))
+            project=self.root.parent.resolve();directory=(project/source['path']).resolve()
+            if not directory.is_relative_to(project):raise ValueError('Detection source must stay inside project')
+            path=directory/f'{frame_index:06d}.json'
+            return [Box3D.model_validate(a) for a in json.loads(path.read_text(encoding='utf-8'))['annotations']] if path.is_file() else []
+        return self.get_legacy_detection_annotations(sequence_id,frame_index)
+
+    def get_legacy_detection_annotations(self, sequence_id: str, frame_index: int) -> list[Box3D]:
+        path = self._sequence_root(sequence_id) / 'frames' / f'{frame_index:06d}.json'
+        return [Box3D.model_validate(a) for a in json.loads(path.read_text())['annotations']] if path.is_file() else []
+
+    def get_previous_tracking_annotations(self, sequence_id: str, frame_index: int) -> list[Box3D]:
+        pointer=self._sequence_root(sequence_id)/'previous_active_layer.json'
+        if not pointer.is_file():return []
+        run=json.loads(pointer.read_text())['run_id']
+        if Path(run).name!=run:raise ValueError('Invalid previous layer id')
+        path=self._sequence_root(sequence_id)/'tracking_runs'/run/'frames'/f'{frame_index:06d}.json'
+        return [Box3D.model_validate(a) for a in json.loads(path.read_text(encoding='utf-8'))['annotations']] if path.is_file() else []
+
+    def begin_tracking_run(self, sequence_id: str, run_id: str, config: dict) -> None:
+        root = self._sequence_root(sequence_id) / 'tracking_runs' / run_id
+        if (root/'run.json').is_file():
+            previous=json.loads((root/'run.json').read_text())
+            if previous.get('status')!='staging' or previous.get('config')!=config:
+                raise ValueError('Refusing to overwrite a completed or different tracking run')
+            return
+        (root / 'frames').mkdir(parents=True, exist_ok=False)
+        (root / 'run.json').write_text(json.dumps(dict(run_id=run_id, status='staging', parent_layer=self._active_layer(sequence_id), config=config),indent=2))
+
+    def write_tracking_frame(self, sequence_id: str, run_id: str, frame_index: int, annotations: list[Box3D]) -> None:
+        original = self._read_frame_payload(sequence_id, frame_index) or {}
+        payload = dict(original, sequence_id=sequence_id, frame_index=frame_index,
+                       annotations=[a.model_dump(mode='json') for a in annotations],
+                       meta=dict(original.get('meta') or {}, tracking_run_id=run_id, tracking_method='lidar_only'))
+        path = self._sequence_root(sequence_id) / 'tracking_runs' / run_id / 'frames' / f'{frame_index:06d}.json'
+        path.write_text(json.dumps(payload,indent=2,allow_nan=False),encoding='utf-8')
+
+    def activate_tracking_run(self, sequence_id: str, run_id: str, report: dict, expected_frames: int) -> None:
+        root = self._sequence_root(sequence_id) / 'tracking_runs' / run_id
+        if len(list((root/'frames').glob('*.json'))) != expected_frames:
+            raise ValueError('Tracking layer incomplete; refusing activation')
+        (root/'report.json').write_text(json.dumps(report,indent=2,allow_nan=False),encoding='utf-8')
+        run=json.loads((root/'run.json').read_text());run['status']='complete';(root/'run.json').write_text(json.dumps(run,indent=2))
+        pointer=self._sequence_root(sequence_id)/'active_layer.json';temporary=pointer.with_name(f'.{uuid4().hex}.tmp')
+        temporary.write_text(json.dumps(dict(run_id=run_id,method='lidar_only',report=f'tracking_runs/{run_id}/report.json')))
+        os.replace(temporary,pointer)
+        self._active_layers[sequence_id]=run_id
+        self._cache.pop(sequence_id,None)
+        self.notify_write(sequence_id)
 
     def initialize_sequence(self, summary: SequenceSummary) -> None:
         self._cache.setdefault(summary.id, OrderedDict())
@@ -119,6 +206,23 @@ class AnnotationStore:
     def has_2d_segmentation_record(self, sequence_id: str, frame_index: int) -> bool:
         return self._has_meta_flag(sequence_id, frame_index, "yolo_2d_segmentation_completed")
 
+    def _camera_result_path(self,sequence_id,frame_index,model_id):
+        if not model_id or Path(model_id).name!=model_id or model_id in ('.','..'):raise ValueError('Invalid camera model id')
+        return self.root.parent/'camera_runs'/sequence_id/model_id/'frames'/f'{frame_index:06d}.json'
+
+    def has_camera_inference_result(self,sequence_id,frame_index,model_id,inference_config):
+        path=self._camera_result_path(sequence_id,frame_index,model_id)
+        return path.is_file() and json.loads(path.read_text(encoding='utf-8')).get('inference_config')==inference_config
+
+    def write_camera_inference_result(self,sequence_id,frame_index,model_id,result,inference_config):
+        path=self._camera_result_path(sequence_id,frame_index,model_id);ensure_parent(path)
+        payload=dict(result,inference_config=inference_config,model_id=model_id)
+        if payload.get('semantic_label_png_base64'):
+            label=path.parent.parent/'labels'/f'{frame_index:06d}.png';ensure_parent(label)
+            label.write_bytes(base64.b64decode(payload['semantic_label_png_base64'],validate=True))
+            payload['indexed_label_path']=label.relative_to(self.root.parent).as_posix()
+        temporary=path.with_suffix('.tmp');temporary.write_text(json.dumps(payload,ensure_ascii=False,allow_nan=False),encoding='utf-8');os.replace(temporary,path)
+
     def _has_meta_flag(self, sequence_id: str, frame_index: int, key: str) -> bool:
         payload = self._read_frame_payload(sequence_id, frame_index)
         if payload is None:
@@ -142,11 +246,22 @@ class AnnotationStore:
         self._write_frame(sequence_id, frame_index, annotations)
         return annotation
 
-    def upsert_annotation(self, sequence_id: str, frame_index: int, annotation_id: str, payload: UpdateAnnotationRequest) -> Box3D:
+    def upsert_annotation(self, sequence_id: str, frame_index: int, annotation_id: str, payload: UpdateAnnotationRequest, tracking_pose=None) -> Box3D:
         annotations = self._read_frame(sequence_id, frame_index)
         for idx, annotation in enumerate(annotations):
             if annotation.id == annotation_id:
-                updated = annotation.model_copy(update=payload.model_dump(exclude_unset=True))
+                updated = annotation.model_copy(update=dict(payload.model_dump(exclude_unset=True),source_model='manual',source_stage='manual',track_locked=True))
+                if updated.world_frame:
+                    updates=dict(world_velocity=None)
+                    if tracking_pose is not None:
+                        import numpy as np
+                        from scipy.spatial.transform import Rotation
+                        T=np.asarray(tracking_pose);p=np.array([updated.center.x,updated.center.y,updated.center.z])
+                        position=T[:3,:3]@p+T[:3,3]
+                        updates.update(world_center=type(updated.center)(**dict(zip('xyz',map(float,position)))),
+                            world_rotation_xyzw=Rotation.from_matrix(T[:3,:3]@Rotation.from_euler('xyz',[updated.roll,updated.pitch,updated.yaw]).as_matrix()).as_quat().tolist())
+                    else:updates.update(world_center=None,world_rotation_xyzw=None)
+                    updated=updated.model_copy(update=updates)
                 annotations[idx] = updated
                 self._write_frame(sequence_id, frame_index, annotations)
                 return updated
@@ -292,7 +407,7 @@ class AnnotationStore:
         annotations_2d: list[Box2DAnnotation],
         meta: dict,
     ) -> None:
-        path = self._frame_path(sequence_id, frame_index)
+        path = self._write_frame_path(sequence_id, frame_index)
         ensure_parent(path)
         meta.setdefault("detection_completed", False)
         payload = {
@@ -309,6 +424,7 @@ class AnnotationStore:
         else:
             detection_completed_frames.discard(frame_index)
         self._remember_frame(sequence_id, frame_index, annotations)
+        self.notify_write(sequence_id, frame_index)
 
     def save_sequence(self, summary: SequenceSummary) -> tuple[str, list[str]]:
         self._index_sequence(summary.id)

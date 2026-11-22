@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import asyncio
 import io
+import base64,zlib
+import numpy as np
 import json
 import logging
 import time
@@ -32,17 +34,21 @@ YOLO_TASK_2D_DETECTION = "2D Object Detection"
 YOLO_TASK_2D_SEGMENTATION = "2D Semantic Segmentation"
 WILDDET3D_PROVIDER = "wilddet3d"
 WILDDET3D_TASK = "3d_camera_bbox"
-YOLO_CLASS_NAMES = ["Vehicle", "Pedestrian", "Bicycle", "truck", "bus"]
+YOLO_CLASS_NAMES = ["Vehicle", "Pedestrian", "Bicycle", "truck", "bus", "van", "motorcycle"]
 YOLO_CLASS_COLORS = {
     "Vehicle": (245, 150, 100),
     "Pedestrian": (30, 30, 255),
     "Bicycle": (245, 230, 100),
     "truck": (180, 30, 80),
     "bus": (250, 80, 100),
+    "van": (80,237,175),
+    "motorcycle": (150,60,30),
 }
 YOLO_CLASS_ALIASES = {
     "car": "Vehicle",
-    "van": "Vehicle",
+    "van": "van",
+    "motorcycle": "motorcycle",
+    "motorbike": "motorcycle",
     "person": "Pedestrian",
     "pedestrian": "Pedestrian",
     "bicycle": "Bicycle",
@@ -246,7 +252,7 @@ class JobManager:
                     {
                         "id": profile.get("id"),
                         "name": profile.get("name"),
-                        "architecture": "YOLO",
+                        "architecture": "SAM3" if str(profile.get('id','')).startswith('sam3') else "YOLO",
                         "framework": profile.get("framework") or "Ultralytics",
                         "weight_name": profile.get("weight_name") or Path(profile.get("ckpt_path", "")).name,
                         "description": profile.get("description") or "",
@@ -509,7 +515,8 @@ class JobManager:
                             "items": [
                                 {
                                     "frame_index": frame_index,
-                                    "pointcloud_path": frame_summary["lidar_path"],
+                                    "pointcloud_path": sequence.adapter.get_inference_pointcloud_path(frame_index),
+                                    "organized_pointcloud_path": frame_summary.get('lidar_path'),
                                 }
                             ],
                         },
@@ -588,6 +595,8 @@ class JobManager:
                         job=job,
                         json={
                             "model_id": request.model_profile_id,
+                            "score_threshold": request.score_threshold,
+                            "text_prompts": request.text_prompts,
                             "items": [
                                 {
                                     "frame_index": frame_index,
@@ -597,6 +606,8 @@ class JobManager:
                         },
                     )
                     result = response.json()["results"][0]
+                    inference_config=dict(score_threshold=request.score_threshold,text_prompts=request.text_prompts,task_name=request.task_name)
+                    self.annotation_store.write_camera_inference_result(request.sequence_id,frame_index,request.model_profile_id or 'yolo26l_2d_detection',result,inference_config)
                     annotations_2d = self._normalize_yolo_annotations(
                         result.get("annotations", []),
                         score_threshold=score_threshold,
@@ -609,7 +620,8 @@ class JobManager:
                             detection_completed=True,
                         )
                     else:
-                        semantic_png = self._render_yolo_semantic_mask(image_path, annotations_2d)
+                        semantic_png = (self._render_indexed_semantic_mask(result) if result.get('semantic_label_png_base64')
+                                        else self._render_yolo_semantic_mask(image_path, annotations_2d))
                         self.annotation_store.write_camera_semantic_mask(
                             request.sequence_id,
                             frame_index,
@@ -664,7 +676,6 @@ class JobManager:
         await self._broadcast(job)
 
         sequence = self.dataset_registry.get(request.sequence_id)
-        intrinsics, lidar_to_camera = self._resolve_camera_3d_calibration(sequence.adapter)
         score_threshold = request.score_threshold
         async with httpx.AsyncClient(timeout=httpx.Timeout(180.0, connect=10.0)) as client:
             try:
@@ -675,6 +686,7 @@ class JobManager:
                         return
                     frame_summary = sequence.adapter.get_frame_summary(frame_index)
                     image_path = self._resolve_camera_image_path(frame_summary, purpose="WildDet3D auto-labeling")
+                    intrinsics, lidar_to_camera = self._resolve_camera_3d_calibration(sequence.adapter, frame_index)
                     job.status = "running"
                     job.current_frame = frame_index
                     warmup_note = " Worker/model warm-up can make the first frame slower." if job.processed_frames == 0 else ""
@@ -767,31 +779,28 @@ class JobManager:
             job.message = f"Preparing tracking inputs for frames {request.start_frame}-{request.end_frame}"
             await self._broadcast(job)
 
-            tracking_config = {
-                "method": request.method,
-                "input_score_threshold": request.input_score_threshold,
-                "max_missed_frames": request.max_missed_frames,
-                "association_distance_m": request.association_distance_m,
-                "process_noise_pos": request.process_noise_pos,
-                "process_noise_size": request.process_noise_size,
-                "process_noise_vel": request.process_noise_vel,
-                "measurement_noise_pos": request.measurement_noise_pos,
-                "measurement_noise_size": request.measurement_noise_size,
-                "yaw_smoothing_alpha": request.yaw_smoothing_alpha,
-            }
+            tracking_config = request.model_dump(exclude={'sequence_id','start_frame','end_frame','task_name'})
+            if request.start_frame != 0 or request.end_frame != len(sequence.adapter)-1:
+                tracking_config['track_id_prefix']=f'F{request.start_frame}-{request.end_frame}-'
             frame_inputs: list[dict] = []
             for offset, frame_index in enumerate(range(request.start_frame, request.end_frame + 1), start=1):
                 if await self._finish_if_cancelled(job, control):
                     return
                 frame_summary = sequence.adapter.get_frame_summary(frame_index)
                 ego_pose = self._get_tracking_ego_pose(sequence.adapter, frame_index)
-                annotations = self.annotation_store.get_annotations(request.sequence_id, frame_index)
+                raw_annotations = self.annotation_store.get_detection_source_annotations(request.sequence_id, frame_index)
+                manual_annotations = [a for a in self.annotation_store.get_annotations(request.sequence_id,frame_index) if a.source_model == 'manual']
+                annotations = list({a.id:a for a in raw_annotations+manual_annotations}.values())
+                pose_info = sequence.adapter.get_tracking_pose_info(frame_index)
                 frame_inputs.append(
                     {
                         "frame_index": frame_index,
                         "timestamp": float(frame_summary["timestamp"]),
                         "annotations": [annotation.model_dump(mode="json") for annotation in annotations],
                         "ego_pose": ego_pose,
+                        "world_frame": pose_info['world_frame'],
+                        "pose_review_required": pose_info.get('review_required',False),
+                        "point_cloud_path": sequence.adapter.get_inference_pointcloud_path(frame_index),
                     }
                 )
                 job.processed_frames = offset
@@ -888,6 +897,7 @@ class JobManager:
             job.progress = self._tracking_progress("writing_results", 0, job.total_frames)
             job.message = "Applying tracked annotations"
             await self._broadcast(job)
+            self.annotation_store.begin_tracking_run(request.sequence_id,job_id,tracking_config)
             for offset, frame_index in enumerate(range(request.start_frame, request.end_frame + 1), start=1):
                 if await self._finish_if_cancelled(job, control):
                     return
@@ -896,12 +906,13 @@ class JobManager:
                     existing_annotations=existing_annotations,
                     tracked_annotations=tracked_annotations.get(frame_index, []),
                 )
-                self.annotation_store.replace_annotations(request.sequence_id, frame_index, next_annotations)
+                self.annotation_store.write_tracking_frame(request.sequence_id,job_id,frame_index,next_annotations)
                 job.processed_frames = offset
                 job.progress = self._tracking_progress("writing_results", offset, job.total_frames)
                 job.current_frame = frame_index
                 job.message = f"Writing tracking results ({offset}/{job.total_frames})"
                 await self._broadcast(job)
+            self.annotation_store.activate_tracking_run(request.sequence_id,job_id,result_payload.get('report',{}),job.total_frames)
         except asyncio.CancelledError:
             if job.status != "cancelled":
                 job.status = "cancelled"
@@ -1036,17 +1047,13 @@ class JobManager:
         return round(completed_units / (total_frames * 3), 4)
 
     def _tracking_model_name(self, method: str) -> str:
-        if method == "kalman_filter":
-            return "Kalman Filter Tracker"
-        return method
+        return "LiDAR-only Offline (CamLabel3D)"
 
     def _get_tracking_ego_pose(self, adapter: DatasetAdapter, frame_index: int) -> list[list[float]] | None:
-        if type(adapter).get_ego_pose is DatasetAdapter.get_ego_pose:
-            return None
-        try:
-            return adapter.get_ego_pose(frame_index)
-        except Exception:
-            return None
+        pose = adapter.get_tracking_pose(frame_index)
+        if pose is None:
+            raise ValueError(f'LiDAR-only tracking requires full map poses; frame {frame_index} has no pose')
+        return pose
 
     def _merge_tracking_annotations(
         self,
@@ -1055,33 +1062,8 @@ class JobManager:
         tracked_annotations: list[Box3D],
     ) -> list[Box3D]:
         manual_annotations = [annotation for annotation in existing_annotations if annotation.source_model == "manual"]
-        tracked_detected = {
-            annotation.id: annotation
-            for annotation in tracked_annotations
-            if annotation.source_stage not in {"interpolated", "predicted"}
-        }
-        generated_annotations = [
-            annotation
-            for annotation in tracked_annotations
-            if annotation.source_stage in {"interpolated", "predicted"}
-        ]
-        next_detected: list[Box3D] = []
-        for annotation in existing_annotations:
-            if annotation.source_model == "manual" or annotation.source_stage in {"interpolated", "predicted"}:
-                continue
-            updated_annotation = tracked_detected.get(annotation.id)
-            if updated_annotation is not None:
-                next_detected.append(updated_annotation)
-                continue
-            next_detected.append(
-                annotation.model_copy(
-                    update={
-                        "track_id": None,
-                        "source_stage": "detected",
-                    }
-                )
-            )
-        return manual_annotations + next_detected + generated_annotations
+        manual_ids = {a.id for a in manual_annotations}
+        return manual_annotations + [a for a in tracked_annotations if a.id not in manual_ids]
 
     def _stopping_message(self, job: JobStatus) -> str:
         return "Stopping tracking" if job.task_name == "3D Tracking" else "Stopping auto-labeling"
@@ -1191,6 +1173,9 @@ class JobManager:
         return pending_frames, skipped_frames
 
     def _has_auto_label_record(self, request: AutoLabelRequest, frame_index: int) -> bool:
+        if request.task_name in (YOLO_TASK_2D_DETECTION,YOLO_TASK_2D_SEGMENTATION) and request.model_profile_id:
+            return self.annotation_store.has_camera_inference_result(request.sequence_id,frame_index,request.model_profile_id,
+                dict(score_threshold=request.score_threshold,text_prompts=request.text_prompts,task_name=request.task_name))
         if request.task_name == YOLO_TASK_2D_DETECTION:
             return self.annotation_store.has_2d_detection_record(request.sequence_id, frame_index)
         if request.task_name == YOLO_TASK_2D_SEGMENTATION:
@@ -1243,8 +1228,8 @@ class JobManager:
         except (TypeError, ValueError) as exc:
             raise ValueError(f"{name} contains non-numeric values") from exc
 
-    def _resolve_camera_3d_calibration(self, adapter: DatasetAdapter) -> tuple[list[list[float]], list[list[float]]]:
-        calibration = adapter.get_metadata().calibration or {}
+    def _resolve_camera_3d_calibration(self, adapter: DatasetAdapter, frame_index: int | None = None) -> tuple[list[list[float]], list[list[float]]]:
+        calibration = (adapter.get_frame_calibration(frame_index) if frame_index is not None else adapter.get_metadata().calibration) or {}
         intrinsics_payload = calibration.get("camera_rgb_intrinsics")
         intrinsics = self._calibration_matrix(
             intrinsics_payload,
@@ -1315,6 +1300,7 @@ class JobManager:
                         y2=float(bbox.get("y2", 0.0)),
                     ),
                     mask_polygons=raw.get("mask_polygons") or [],
+                    inference=raw.get('inference'),
                     source_model=raw.get("source_model") or "YOLO",
                     source_stage="detected",
                 )
@@ -1330,6 +1316,13 @@ class JobManager:
             color = YOLO_CLASS_COLORS.get(annotation.class_name)
             if color is None:
                 continue
+            encoded=annotation.inference or {}
+            if encoded.get('mask_encoding')=='packed_bits_zlib_base64':
+                shape=encoded['mask_shape']
+                if shape!=[height,width]:raise ValueError('Mask shape differs from camera image')
+                packed=np.frombuffer(zlib.decompress(base64.b64decode(encoded['mask_data'],validate=True)),dtype=np.uint8)
+                mask=np.unpackbits(packed)[:height*width].reshape(height,width).astype(bool)
+                array=np.asarray(semantic).copy();array[mask]=color;semantic=Image.fromarray(array);draw=ImageDraw.Draw(semantic);continue
             polygons = annotation.mask_polygons or []
             if polygons:
                 for polygon in polygons:
@@ -1337,8 +1330,14 @@ class JobManager:
                     if len(points) >= 3:
                         draw.polygon(points, fill=color)
                 continue
-            bbox = annotation.bbox_2d
-            draw.rectangle([bbox.x1, bbox.y1, bbox.x2, bbox.y2], fill=color)
+            # A detection rectangle is not a segmentation mask.
         buffer = io.BytesIO()
         semantic.save(buffer, format="PNG")
         return buffer.getvalue()
+
+    def _render_indexed_semantic_mask(self,result):
+        labels=np.array(Image.open(io.BytesIO(base64.b64decode(result['semantic_label_png_base64'],validate=True))))
+        if labels.ndim!=2:raise ValueError('Semantic labels must be one channel')
+        rgb=np.zeros((*labels.shape,3),dtype=np.uint8)
+        for entry in result['semantic_classes']:rgb[labels==entry['id']]=entry['color']
+        stream=io.BytesIO();Image.fromarray(rgb).save(stream,format='PNG');return stream.getvalue()

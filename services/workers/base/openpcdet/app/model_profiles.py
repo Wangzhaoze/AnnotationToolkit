@@ -47,6 +47,13 @@ DATASET_PLUGIN_ROOT = Path(os.getenv("DATASET_PLUGIN_ROOT", str(DEFAULT_DATASET_
 DATASET_CFG_DIR_NAME = "openpcdet_cfgs"
 
 BASE_PROFILE_SPECS = {
+    "voxelnext_nuscenes": {
+        "architecture": "VoxelNeXt", "training_dataset": "nuScenes",
+        "weight_name": "voxelnext_nuscenes.pth",
+        "description": "VoxelNeXt checkpoint pretrained on nuScenes, with pinned upstream implementation.",
+        "class_names": NUSCENES_CLASS_NAMES,
+        "preprocess_point_cloud_range": [-54., -54., -5., 54., 54., 3.],
+    },
     "pv_rcnn_kitti": {
         "architecture": "PV-RCNN",
         "training_dataset": "KITTI",
@@ -103,6 +110,8 @@ def _read_yaml(path: Path) -> dict:
 
 def _spec_key_for_config(config_path: Path) -> str:
     stem = config_path.stem.lower()
+    if "voxelnext" in stem:
+        return "voxelnext_nuscenes"
     if "centerpoint" in stem:
         return "centerpoint_nuscenes"
     if "nuscenes" in stem or "multihead" in stem:
@@ -194,7 +203,10 @@ def _discover_dataset_profiles() -> dict[str, dict]:
                     config,
                     spec["preprocess_point_cloud_range"],
                 ),
-                "default_score_threshold": 0.1,
+                "preprocess_options": dict(
+                    ({"intensity_mode":"native","max_points":None,"remove_ego_radius":1.} if training_dataset=='nuScenes' else {}),
+                    **(config.get('INFERENCE_OPTIONS') or {})),
+                "default_score_threshold": config.get('DEFAULT_SCORE_THRESHOLD',0.1),
                 "provider": "openpcdet",
                 "task": "3d_lidar_bbox",
                 "dataset_id": dataset_dir.name,

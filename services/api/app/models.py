@@ -34,9 +34,20 @@ class Box3D(BaseModel):
     center: Vector3
     size: Vector3
     yaw: float = 0.0
+    roll: float = 0.0
+    pitch: float = 0.0
     source_model: str = "manual"
     coord_frame: Literal["lidar"] = "lidar"
+    camera_detection: dict[str, Any] | None = None
+    detection: dict[str, Any] | None = None
     track_id: str | None = None
+    track_locked: bool = False
+    motion_state: Literal["static", "dynamic", "uncertain"] | None = None
+    world_frame: str | None = None
+    world_center: Vector3 | None = None
+    world_velocity: Vector3 | None = None
+    world_rotation_xyzw: list[float] | None = None
+    tracking: dict[str, Any] | None = None
     source_stage: Literal["manual", "detected", "interpolated", "predicted"] | None = None
 
     @model_validator(mode="before")
@@ -65,6 +76,7 @@ class Box2DAnnotation(BaseModel):
     score: float = 0.0
     bbox_2d: BBox2D
     mask_polygons: list[list[list[float]]] = Field(default_factory=list)
+    inference: dict[str, Any] | None = None
     source_model: str = "manual"
     source_stage: Literal["manual", "detected"] | None = None
 
@@ -182,6 +194,9 @@ class UpdateAnnotationRequest(BaseModel):
     center: Vector3 | None = None
     size: Vector3 | None = None
     yaw: float | None = None
+    roll: float | None = None
+    pitch: float | None = None
+    track_id: str | None = None
     source_model: str | None = None
 
 
@@ -189,16 +204,15 @@ class TrackingRequest(BaseModel):
     sequence_id: str
     start_frame: int
     end_frame: int
-    method: Literal["kalman_filter"] = "kalman_filter"
-    input_score_threshold: float | None = Field(default=None, ge=0.0, le=1.0)
-    max_missed_frames: int = Field(default=3, ge=0)
-    association_distance_m: float = Field(default=4.0, gt=0.0)
-    process_noise_pos: float = Field(default=0.5, gt=0.0)
-    process_noise_size: float = Field(default=0.1, gt=0.0)
-    process_noise_vel: float = Field(default=1.0, gt=0.0)
-    measurement_noise_pos: float = Field(default=1.0, gt=0.0)
-    measurement_noise_size: float = Field(default=0.5, gt=0.0)
-    yaw_smoothing_alpha: float = Field(default=0.5, ge=0.0, le=1.0)
+    method: Literal["lidar_only"] = "lidar_only"
+    input_score_threshold: float = Field(default=.5, ge=0.0, le=1.0)
+    max_missed_frames: int = Field(default=10, ge=0, le=100)
+    association_distance_m: float = Field(default=3.0, gt=0.0, le=10)
+    min_hits: int = Field(default=3, ge=2)
+    max_fill_gap_frames: int = Field(default=30, ge=0)
+    backfill_frames: int = Field(default=50, ge=0, le=200)
+    forward_frames: int = Field(default=20, ge=0, le=100)
+    max_range_m: float = Field(default=60., gt=0, le=120)
     task_name: str = "3D Tracking"
 
     @model_validator(mode="before")
@@ -207,8 +221,10 @@ class TrackingRequest(BaseModel):
         if not isinstance(value, dict):
             return value
         payload = dict(value)
-        if payload.get("method") == "greedy_cv":
-            payload["method"] = "kalman_filter"
+        if payload.get("method") in {"greedy_cv", "kalman_filter"}:
+            payload["method"] = "lidar_only"
+        if payload.get("input_score_threshold") is None:
+            payload["input_score_threshold"] = .5
         return payload
 
 
@@ -219,6 +235,7 @@ class AutoLabelRequest(BaseModel):
     task_name: str = "3D Bounding Box"
     model_name: str = "OpenPCDet PV-RCNN"
     model_profile_id: str | None = None
+    text_prompts: list[str] | None = None
     start_frame: int
     end_frame: int
     model_cfg_file: str | None = None

@@ -19,13 +19,13 @@ const MAX_SIDEBAR_WIDTH = 520;
 const DEFAULT_RIGHT_PANEL_WIDTH = 400;
 const MIN_RIGHT_PANEL_WIDTH = 300;
 const MAX_RIGHT_PANEL_WIDTH = 720;
-const DESKTOP_LAYOUT_MIN_WIDTH = 1100;
-const FIXED_VISUALIZATION_CLASS_NAMES = ["Vehicle", "Pedestrian", "Bicycle", "truck", "bus"];
+const DESKTOP_LAYOUT_MIN_WIDTH = 1000;
+const FIXED_VISUALIZATION_CLASS_NAMES = ["Vehicle", "Pedestrian", "Bicycle", "truck", "bus", "van", "motorcycle"];
 const WORKSPACE_BOOTSTRAP_ATTEMPTS = 8;
 const WORKSPACE_BOOTSTRAP_DELAY_MS = 500;
-const DEFAULT_TRACKING_METHOD = "kalman_filter";
-const DEFAULT_TRACKING_MAX_MISSED_FRAMES = 3;
-const DEFAULT_TRACKING_ASSOCIATION_DISTANCE_M = 4.0;
+const DEFAULT_TRACKING_METHOD = "lidar_only";
+const DEFAULT_TRACKING_MAX_MISSED_FRAMES = 10;
+const DEFAULT_TRACKING_ASSOCIATION_DISTANCE_M = 3.0;
 const DEFAULT_TRACKING_PROCESS_NOISE_POS = 0.5;
 const DEFAULT_TRACKING_PROCESS_NOISE_SIZE = 0.1;
 const DEFAULT_TRACKING_PROCESS_NOISE_VEL = 1.0;
@@ -284,6 +284,8 @@ function mapVisualizationClassName(className) {
   if (normalized === "bus") {
     return "bus";
   }
+  if (normalized === "van") return "van";
+  if (["motorcycle", "motorbike", "motor"].includes(normalized)) return "motorcycle";
   return null;
 }
 
@@ -328,11 +330,14 @@ export default function AppWorkbench() {
   const [timeline, setTimeline] = useState(null);
   const [frameIndex, setFrameIndex] = useState(0);
   const [frameDetail, setFrameDetail] = useState(null);
+  const [annotationLayer, setAnnotationLayer] = useState("current");
   const [points, setPoints] = useState(createEmptyPointCloud);
   const [lidarSemanticLabels, setLidarSemanticLabels] = useState(null);
   const [layerModes, setLayerModes] = useState(DEFAULT_LAYER_MODES);
   const [ramapCacheStatus, setRamapCacheStatus] = useState(null);
   const [selectedAnnotationId, setSelectedAnnotationId] = useState(null);
+  const [reviewIssue, setReviewIssue] = useState(null);
+  const reviewFocusRef = useRef(null);
   const [transformMode, setTransformMode] = useState("translate");
   const [isPlaying, setIsPlaying] = useState(false);
   const [jobStatus, setJobStatus] = useState(null);
@@ -340,7 +345,7 @@ export default function AppWorkbench() {
   const [startFrame, setStartFrame] = useState(0);
   const [endFrame, setEndFrame] = useState(0);
   const [trackingReadiness, setTrackingReadiness] = useState(createTrackingReadinessFallback);
-  const [trackingInputScoreThreshold, setTrackingInputScoreThreshold] = useState(null);
+  const [trackingInputScoreThreshold, setTrackingInputScoreThreshold] = useState(0.5);
   const [trackingMaxMissedFrames, setTrackingMaxMissedFrames] = useState(DEFAULT_TRACKING_MAX_MISSED_FRAMES);
   const [trackingAssociationDistanceM, setTrackingAssociationDistanceM] = useState(DEFAULT_TRACKING_ASSOCIATION_DISTANCE_M);
   const [trackingProcessNoisePos, setTrackingProcessNoisePos] = useState(DEFAULT_TRACKING_PROCESS_NOISE_POS);
@@ -373,6 +378,8 @@ export default function AppWorkbench() {
   const pendingPatchesRef = useRef(new Map());
   const frameRequestIdRef = useRef(0);
   const frameAbortControllerRef = useRef(null);
+  const frameLoadStartedAtRef = useRef(0);
+  const pointPrefetchRef = useRef(new Map());
   const jobLaunchLockRef = useRef(false);
   const modelCatalogRequestRef = useRef(null);
   const modelCatalogTimerRef = useRef(null);
@@ -442,8 +449,12 @@ export default function AppWorkbench() {
   );
   const hiddenAnnotationCount = filterTarget === "box3d" ? currentAnnotations.length - visibleAnnotations.length : 0;
   const drawnAnnotations = useMemo(
-    () => (bbxVisibility.box3d ? visibleAnnotations : []),
-    [bbxVisibility.box3d, visibleAnnotations]
+    () => {
+      const base=bbxVisibility.box3d ? visibleAnnotations : [];
+      if(activeMenu === "camera-review" && reviewIssue?.candidate_box && reviewIssue.frame_index === frameIndex) return [...base,{...reviewIssue.candidate_box,id:"review-preview-"+reviewIssue.id,score:reviewIssue.metrics?.camera_score||1,coord_frame:"lidar",source_model:"Review preview (not saved)",source_stage:"predicted",track_id:null}];
+      return base;
+    },
+    [bbxVisibility.box3d, visibleAnnotations, activeMenu, reviewIssue, frameIndex]
   );
   const drawn2dAnnotations = useMemo(
     () => (bbxVisibility.box2d ? visible2dAnnotations : []),
@@ -520,7 +531,7 @@ export default function AppWorkbench() {
   const isAutoLabelingMode = activeMenu === "auto-labeling";
   const isManualLabelingMode = activeMenu === "manual-labeling";
   const isLabelingMenu = isAutoLabelingMode || isManualLabelingMode;
-  const isAnnotationMode = isManualLabelingMode;
+  const isAnnotationMode = isManualLabelingMode && annotationLayer === "current";
   const hasRunningJob = jobStatus ? ACTIVE_JOB_STATUSES.includes(jobStatus.status) : false;
   const hasActiveJob = hasRunningJob || Boolean(jobLaunchState);
   const capabilityReport = useMemo(() => buildCapabilityReport(timeline, frameDetail), [timeline, frameDetail]);
@@ -1134,6 +1145,8 @@ export default function AppWorkbench() {
   }, [activeMenu, currentSequenceId, expandedSidebarSection, startFrame, endFrame, jobStatus?.id, jobStatus?.status]);
 
   async function refreshFrame(sequenceId, nextFrameIndex) {
+    frameLoadStartedAtRef.current = performance.now();
+    const followTrackId = frameDetail?.annotations?.find(a => a.id === selectedAnnotationId)?.track_id;
     const requestId = frameRequestIdRef.current + 1;
     frameRequestIdRef.current = requestId;
     frameAbortControllerRef.current?.abort();
@@ -1142,12 +1155,14 @@ export default function AppWorkbench() {
     setIsFrameLoading(true);
     setLidarSemanticLabels(null);
     try {
-      const detail = await request(`/sequences/${sequenceId}/frames/${nextFrameIndex}`, {
+      const detail = await request(`/sequences/${sequenceId}/frames/${nextFrameIndex}?annotation_layer=${annotationLayer}`, {
         signal: controller.signal
       });
       let nextPoints = createEmptyPointCloud();
       if (detail.asset_urls.lidar) {
-        const lidarBuffer = await request(detail.asset_urls.lidar, {
+        const prefetched = pointPrefetchRef.current.get(detail.asset_urls.lidar);
+        const readyBuffer = prefetched ? await prefetched.promise : null;
+        const lidarBuffer = readyBuffer || await request(detail.asset_urls.lidar, {
           headers: {},
           signal: controller.signal
         });
@@ -1159,10 +1174,37 @@ export default function AppWorkbench() {
       setFrameDetail(detail);
       setPoints(nextPoints);
       setSelectedAnnotationId((current) =>
-        detail.annotations.some((annotation) => annotation.id === current) ? current : detail.annotations[0]?.id || null
+        (reviewFocusRef.current?.frame_index === nextFrameIndex && detail.annotations.some(a=>a.id === reviewFocusRef.current.annotation_id) ? reviewFocusRef.current.annotation_id : null) ||
+        detail.annotations.find(annotation => followTrackId && annotation.track_id === followTrackId)?.id ||
+        (detail.annotations.some((annotation) => annotation.id === current) ? current : detail.annotations[0]?.id || null)
       );
       updateStatus(`Frame ${nextFrameIndex} loaded.`);
       scheduleModelProfileLoad(sequenceId);
+      if (isPlaying) {
+        // Only immutable point geometry is prefetched. Annotations/calibration
+        // are always read fresh so an edit cannot be hidden by a frame cache.
+        const nextUrls = new Set();
+        if (detail.asset_urls.lidar) {
+          for (let offset = 1; offset <= 2 && nextFrameIndex + offset < (timeline?.frames.length || 0); offset += 1) {
+            nextUrls.add(`/sequences/${sequenceId}/frames/${nextFrameIndex + offset}/lidar`);
+          }
+        }
+        for (const [url, entry] of pointPrefetchRef.current) {
+          if (!nextUrls.has(url)) {
+            entry.controller.abort();
+            pointPrefetchRef.current.delete(url);
+          }
+        }
+        for (const url of nextUrls) {
+          if (!pointPrefetchRef.current.has(url)) {
+            const preloadController = new AbortController();
+            pointPrefetchRef.current.set(url, {
+              controller: preloadController,
+              promise: request(url, { headers: {}, signal: preloadController.signal }).catch(() => null)
+            });
+          }
+        }
+      }
     } catch (error) {
       if (error?.name === "AbortError") {
         return;
@@ -1183,7 +1225,18 @@ export default function AppWorkbench() {
       return;
     }
     refreshFrame(currentSequenceId, frameIndex).catch((error) => logMessage("error", `Frame load failed: ${error.message}`));
-  }, [currentSequenceId, frameIndex, timeline]);
+  }, [currentSequenceId, frameIndex, timeline, annotationLayer]);
+
+  useEffect(() => {
+    if (["manual-labeling", "auto-labeling", "camera-review"].includes(activeMenu)) setAnnotationLayer("current");
+  }, [activeMenu]);
+
+  useEffect(() => () => {
+    for (const entry of pointPrefetchRef.current.values()) {
+      entry.controller.abort();
+    }
+    pointPrefetchRef.current.clear();
+  }, [isPlaying, currentSequenceId]);
 
   useEffect(() => {
     setLayerModes((current) => {
@@ -1212,7 +1265,7 @@ export default function AppWorkbench() {
     const wasRunning = previousRamapCacheRunningRef.current;
     const isRunning = Boolean(ramapCacheStatus?.running);
     previousRamapCacheRunningRef.current = isRunning;
-    if (!currentSequenceId || !timeline || !wasRunning || isRunning || ramapCacheStatus?.error) {
+    if (!currentSequenceId || !timeline || !wasRunning || isRunning || !ramapCacheStatus?.intensity_available || ramapCacheStatus?.error) {
       return;
     }
     logMessage("success", "RAMap intensity cache is ready.");
@@ -1271,7 +1324,7 @@ export default function AppWorkbench() {
         }
         return current + 1;
       });
-    }, interval);
+    }, Math.max(0, interval - (performance.now() - frameLoadStartedAtRef.current)));
     return () => window.clearTimeout(timer);
   }, [isPlaying, frameIndex, timeline, isFrameLoading]);
 
@@ -1504,13 +1557,7 @@ export default function AppWorkbench() {
               ? null
               : Math.max(0, Math.min(1, trackingInputScoreThreshold)),
           max_missed_frames: Math.max(0, Math.round(trackingMaxMissedFrames)),
-          association_distance_m: Math.max(0.1, trackingAssociationDistanceM),
-          process_noise_pos: Math.max(0.001, trackingProcessNoisePos),
-          process_noise_size: Math.max(0.001, trackingProcessNoiseSize),
-          process_noise_vel: Math.max(0.001, trackingProcessNoiseVel),
-          measurement_noise_pos: Math.max(0.001, trackingMeasurementNoisePos),
-          measurement_noise_size: Math.max(0.001, trackingMeasurementNoiseSize),
-          yaw_smoothing_alpha: Math.max(0, Math.min(1, trackingYawSmoothingAlpha))
+          association_distance_m: Math.max(0.1, trackingAssociationDistanceM)
         })
       });
       setJobLaunchState(null);
@@ -1657,6 +1704,18 @@ export default function AppWorkbench() {
     }
   }
 
+  function focusCameraReview(issue) {
+    setReviewIssue(issue);setIsPlaying(false);setAnnotationLayer("current");
+    reviewFocusRef.current={frame_index:issue.frame_index,annotation_id:issue.annotation_id};
+    if(issue.frame_index===frameIndex)setSelectedAnnotationId(issue.annotation_id||"review-preview-"+issue.id);
+    setFrameIndex(issue.frame_index);
+  }
+  async function changedCameraReview(result,issue) {
+    setReviewIssue(null);reviewFocusRef.current=result.annotation_id?{frame_index:issue?.frame_index??frameIndex,annotation_id:result.annotation_id}:null;
+    await refreshFrame(currentSequenceId,issue?.frame_index??frameIndex);
+  }
+  function editCameraReview(issue) {focusCameraReview(issue);handleMenuSelect("manual-labeling");}
+
   return (
     <div className="workspace-page">
       <TopMenuBar
@@ -1697,6 +1756,8 @@ export default function AppWorkbench() {
             selected2dSegmentationModelProfileId={selected2dSegmentationModelProfileId}
             onSelect2dSegmentationModelProfile={setSelected2dSegmentationModelProfileId}
             scoreThreshold={scoreThreshold}
+            annotationLayer={annotationLayer}
+            onAnnotationLayerChange={setAnnotationLayer}
             onScoreThresholdChange={(value) => setScoreThreshold(clampScoreThreshold(value))}
             filterTarget={filterTarget}
             onFilterTargetChange={setFilterTarget}
@@ -1737,6 +1798,9 @@ export default function AppWorkbench() {
             hiddenAnnotationCount={hiddenAnnotationCount}
             selectedAnnotationId={selectedAnnotationId}
             onSelectAnnotation={setSelectedAnnotationId}
+            onReviewFocus={focusCameraReview}
+            onReviewChange={changedCameraReview}
+            onReviewManual={editCameraReview}
             onUpdateAnnotation={queueAnnotationPatch}
             onCreateAnnotation={createAnnotation}
             onDeleteAnnotation={deleteSelectedAnnotation}
@@ -1781,7 +1845,7 @@ export default function AppWorkbench() {
         <main className="center-panel">
           {currentSequenceId ? (
             <>
-              <div className="viewer-panel">
+              <div className="viewer-panel" data-loaded-frame={frameDetail?.frame_index}>
                 <PointCloudViewer
                   points={points}
                   annotations={drawnAnnotations}

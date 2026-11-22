@@ -66,8 +66,20 @@ class DatasetAdapter(ABC):
     def on_loaded(self) -> None:
         return None
 
+    def get_frame_calibration(self, index: int) -> dict:
+        return self.get_metadata().calibration
+
+    def get_inference_pointcloud_path(self, index: int) -> str:
+        return self.get_frame_summary(index)["lidar_path"]
+
     def get_ego_pose(self, index: int) -> list[list[float]] | None:
         return self.get_frame(index).ego_pose
+
+    def get_tracking_pose(self, index: int) -> list[list[float]] | None:
+        return self.get_ego_pose(index)
+
+    def get_tracking_pose_info(self, index: int) -> dict:
+        return {"world_frame": "dataset_world", "review_required": False}
 
     def get_semantic_summary(self, index: int) -> dict:
         return {"lidar": False, "camera": {}, "radar": {}}
@@ -87,6 +99,10 @@ class DatasetAdapter(ABC):
         if not match or not sensor_match_get(match, "available") or not sensor_match_get(match, "path"):
             return None
         return sensor_match_get(match, "path")
+
+    def get_radar_preview_asset_path(self, index: int, radar_name: str) -> Path | str | None:
+        """Materialize a preview only for the asset request, never frame metadata."""
+        return self.get_radar_preview_path(index, radar_name)
 
     def get_ramap_cache_status(self) -> dict | None:
         return None

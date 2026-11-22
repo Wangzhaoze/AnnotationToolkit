@@ -63,6 +63,8 @@ export function getBoxCorners(annotation) {
   const centerY = Number(annotation?.center?.y || 0);
   const centerZ = Number(annotation?.center?.z || 0);
   const yaw = Number(annotation?.yaw || 0);
+  const roll = Number(annotation?.roll || 0);
+  const pitch = Number(annotation?.pitch || 0);
 
   const localCorners = [
     [halfX, halfY, halfZ],
@@ -76,11 +78,15 @@ export function getBoxCorners(annotation) {
   ];
 
   return localCorners.map(([x, y, z]) => {
-    const rotated = rotateYaw(x, y, yaw);
+    const yr = y * Math.cos(roll) - z * Math.sin(roll);
+    const zr = y * Math.sin(roll) + z * Math.cos(roll);
+    const xp = x * Math.cos(pitch) + zr * Math.sin(pitch);
+    const zp = -x * Math.sin(pitch) + zr * Math.cos(pitch);
+    const rotated = rotateYaw(xp, yr, yaw);
     return {
       x: centerX + rotated.x,
       y: centerY + rotated.y,
-      z: centerZ + z
+      z: centerZ + zp
     };
   });
 }

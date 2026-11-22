@@ -69,6 +69,9 @@ function BbxVisibilityRow({ label, visible, available, reason, onToggle }) {
 }
 
 export default function ShowMenuPanel({
+  annotationLayer = "current",
+  onAnnotationLayerChange,
+  selectedAnnotation,
   hasWorkspace,
   sequence,
   classNames,
@@ -109,6 +112,26 @@ export default function ShowMenuPanel({
 
   return (
     <>
+      <label className="field-label">3D annotation layer
+        <select aria-label="Annotation layer" value={annotationLayer} onChange={(event) => onAnnotationLayerChange(event.target.value)}>
+          <option value="current">Current annotations / LiDAR tracks</option>
+          <option value="detections">Pipeline single-frame detections (read only)</option>
+          <option value="legacy_detections">Original detector boxes (read only)</option>
+          <option value="previous_tracks">Previous tracks (read only)</option>
+        </select>
+      </label>
+      {selectedAnnotation?.track_id ? <div className="meta-grid">
+        <div>Track ID</div><strong>{selectedAnnotation.track_id}</strong>
+        <div>Motion</div><strong>{selectedAnnotation.motion_state || "uncertain"}</strong>
+        <div>Origin</div><strong>{selectedAnnotation.tracking?.origin || selectedAnnotation.source_stage}</strong>
+        <div>Branch</div><strong>{selectedAnnotation.tracking?.branch === "pvrcnn_kitti" ? "PV-RCNN" : selectedAnnotation.tracking?.branch || "-"}</strong>
+        <div>Predictor</div><strong style={{ minWidth: 0, overflowWrap: "anywhere" }} title={selectedAnnotation.detection?.model_id || selectedAnnotation.tracking?.model_sources?.join(", ") || selectedAnnotation.source_model}>{(selectedAnnotation.detection?.model_id ? [selectedAnnotation.detection.model_id] : selectedAnnotation.tracking?.model_sources || [selectedAnnotation.source_model]).map(name => String(name).includes("pv_rcnn") ? "PV-RCNN KITTI" : String(name).includes("centerpoint") ? "CenterPoint 32" : String(name).includes("voxelnext") ? "VoxelNeXt 32" : name).join(", ")}</strong>
+        <div>Detector score</div><strong>{selectedAnnotation.tracking?.source_detection_score != null ? Number(selectedAnnotation.tracking.source_detection_score).toFixed(4) : "— (tracking fill)"}</strong>
+        <div>Shown score</div><strong>{Number(selectedAnnotation.score).toFixed(4)}{selectedAnnotation.tracking?.score_is_detection === false ? " (track median)" : ""}</strong>
+        {selectedAnnotation.tracking?.yaw_smoothing ? <><div>Yaw correction</div><strong>{Number(selectedAnnotation.tracking.yaw_smoothing.delta_world_yaw_deg).toFixed(2)}° · trajectory / time smoothing</strong></> : null}
+        <div>LiDAR points</div><strong>{selectedAnnotation.tracking?.point_support?.points ?? "-"}</strong>
+        <div>Map XYZ / m</div><strong>{selectedAnnotation.world_center ? Object.values(selectedAnnotation.world_center).map(v => Number(v).toFixed(2)).join(", ") : "-"}</strong>
+      </div> : null}
       <SidebarSection
         id="show-layers"
         title="Layers"

@@ -11,6 +11,10 @@ dist/
 .tmp-test/
 storage/annotations/*
 storage/app_state/*
+storage/cache/
+storage/projects/
+# Generated reports (videos, benchmarks, logs) stay local
+reports/
 !storage/annotations/.gitkeep
 
 services/workers/base/PointNet/*

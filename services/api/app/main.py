@@ -20,12 +20,14 @@ from app.routers.datasets import router as datasets_router
 from app.routers.filesystem import router as filesystem_router
 from app.routers.jobs import router as jobs_router
 from app.routers.projects import router as projects_router
+from app.routers.camera_review import router as camera_review_router
+from app.routers.studio import router as studio_router
 
 logger = logging.getLogger("radar-annotation-toolkit.api")
 
 cors_origins = [
     origin.strip()
-    for origin in os.getenv("CORS_ORIGINS", "http://localhost:3300,http://127.0.0.1:3300").split(",")
+    for origin in os.getenv("CORS_ORIGINS", "http://localhost:3300,http://127.0.0.1:3300,http://localhost:3400,http://127.0.0.1:3400").split(",")
     if origin.strip()
 ]
 
@@ -42,6 +44,8 @@ app.include_router(annotations_router)
 app.include_router(jobs_router)
 app.include_router(projects_router)
 app.include_router(filesystem_router)
+app.include_router(camera_review_router)
+app.include_router(studio_router)
 
 @app.get("/")
 def root():

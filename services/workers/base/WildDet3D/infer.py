@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import math
 import os
 import sys
 from functools import lru_cache
@@ -86,7 +85,10 @@ class WorkerBox3D(BaseModel):
     center: dict[str, float]
     size: dict[str, float]
     yaw: float
+    pitch: float = 0.0
+    roll: float = 0.0
     source_model: str
+    camera_detection: dict | None = None
     coord_frame: Literal["lidar"] = "lidar"
 
 
@@ -130,7 +132,10 @@ def _tensor_to_numpy(value) -> np.ndarray:
     if value is None:
         return np.empty((0,), dtype=np.float32)
     if hasattr(value, "detach"):
-        return value.detach().cpu().numpy()
+        value = value.detach().cpu()
+        if str(value.dtype) == 'torch.bfloat16':
+            value = value.float()
+        return value.numpy()
     return np.asarray(value)
 
 
@@ -197,7 +202,14 @@ def _decode_class_name(class_ids: np.ndarray, index: int, class_names: list[str]
     return class_names[0]
 
 
-def _camera_box_to_lidar(box3d: np.ndarray, lidar_to_camera: np.ndarray) -> tuple[dict[str, float], dict[str, float], float]:
+def _camera_box_to_lidar(box3d: np.ndarray, lidar_to_camera: np.ndarray) -> dict:
+    """Preserve the exact vis4d OPENCV cuboid, including all three rotations.
+
+    vis4d stores dimensions W,L,H but its object axes are X=length,
+    Y=height-down, Z=width. Toolkit object axes are X=length, Y=width,
+    Z=height-up. This is an axis convention change, not a calibration tweak.
+    """
+    from scipy.spatial.transform import Rotation
     if box3d.shape[0] < 10:
         raise ValueError(f"WildDet3D box must have at least 10 values, got {box3d.shape[0]}")
 
@@ -209,9 +221,9 @@ def _camera_box_to_lidar(box3d: np.ndarray, lidar_to_camera: np.ndarray) -> tupl
     width, length, height = [float(value) for value in dims_wlh]
 
     rotation_camera_box = _quaternion_wxyz_to_matrix(np.asarray(box3d[6:10], dtype=np.float64))
-    rotation_lidar_box = camera_to_lidar[:3, :3] @ rotation_camera_box
-    heading = rotation_lidar_box[:, 1]
-    yaw = math.atan2(float(heading[1]), float(heading[0]))
+    toolkit_to_vis4d = np.array([[1., 0., 0.], [0., 0., -1.], [0., 1., 0.]])
+    rotation_lidar_box = camera_to_lidar[:3, :3] @ rotation_camera_box @ toolkit_to_vis4d
+    roll, pitch, yaw = Rotation.from_matrix(rotation_lidar_box).as_euler('xyz')
 
     center = {
         "x": float(center_lidar[0]),
@@ -223,7 +235,7 @@ def _camera_box_to_lidar(box3d: np.ndarray, lidar_to_camera: np.ndarray) -> tupl
         "y": width,
         "z": height,
     }
-    return center, size, float(yaw)
+    return dict(center=center, size=size, yaw=float(yaw), pitch=float(pitch), roll=float(roll))
 
 
 class WildDet3DEngine:
@@ -291,7 +303,7 @@ class WildDet3DEngine:
         model, device = self._load_model(profile["ckpt_path"], float(score_threshold))
         data = preprocess(image, intrinsics)
 
-        with torch.no_grad():
+        with torch.inference_mode(), torch.autocast(device.type, dtype=torch.bfloat16, enabled=device.type == 'cuda'):
             outputs = model(
                 images=data["images"].to(device),
                 intrinsics=data["intrinsics"].to(device)[None],
@@ -323,20 +335,22 @@ class WildDet3DEngine:
             combined_score = float(scores_np[annotation_index]) if annotation_index < len(scores_np) else 0.0
             score_3d = float(scores_3d_np[annotation_index]) if annotation_index < len(scores_3d_np) else combined_score
             score_2d = float(scores_2d_np[annotation_index]) if annotation_index < len(scores_2d_np) else combined_score
-            score = max(combined_score, score_2d, score_3d)
+            score = combined_score
             if score < score_threshold:
                 continue
-            score = min(1.0, max(0.0, score))
-            center, size, yaw = _camera_box_to_lidar(box3d, lidar_to_camera)
+            # Upstream ranking score is s2d + weight*s3d (with presence),
+            # and can exceed one. Preserve it rather than clipping its rank.
+            score = max(0.0, score)
+            geometry = _camera_box_to_lidar(box3d, lidar_to_camera)
             annotations.append(
                 WorkerBox3D(
                     id=f"wilddet3d-{item.frame_index}-{annotation_index}",
                     class_name=_decode_class_name(class_ids_np, annotation_index, class_names),
                     score=score,
-                    center=center,
-                    size=size,
-                    yaw=yaw,
+                    **geometry,
                     source_model=profile["name"],
+                    camera_detection=dict(score_combined=combined_score,score_2d=score_2d,score_3d=score_3d,
+                        box3d_camera_wlh_qwxyz=box3d.tolist(),camera_only=True),
                 )
             )
 

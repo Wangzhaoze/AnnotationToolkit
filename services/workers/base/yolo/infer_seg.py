@@ -24,7 +24,7 @@ YOLO_CKPT_ROOT = Path(
     )
 )
 DEFAULT_YOLO_MODEL_ID = "yolo26l_2d_detection"
-YOLO_CLASS_NAMES = ["Vehicle", "Pedestrian", "Bicycle", "truck", "bus"]
+YOLO_CLASS_NAMES = ["Vehicle", "Pedestrian", "Bicycle", "truck", "bus", "motorcycle"]
 
 
 class YoloInferenceItem(BaseModel):
@@ -37,6 +37,8 @@ class YoloInferenceRequest(BaseModel):
 
     model_id: str | None = None
     items: list[YoloInferenceItem]
+    score_threshold: float | None = Field(default=None,ge=0,le=1)
+    text_prompts: list[str] | None = None
 
 
 class YoloProfile(BaseModel):
@@ -68,11 +70,19 @@ class YoloAnnotation(BaseModel):
     bbox_2d: BBox2D
     mask_polygons: list[list[list[float]]] = Field(default_factory=list)
     source_model: str
+    inference: dict | None = None
 
 
 class YoloInferenceResult(BaseModel):
     frame_index: int
     annotations: list[YoloAnnotation]
+    image_size: list[int] | None = None
+    semantic_label_png_base64: str | None = None
+    semantic_classes: list[dict] | None = None
+    prompts_completed: list[dict] | None = None
+    seconds: float | None = None
+    semantic_compositing: str | None = None
+    model_id: str | None = None
 
 
 class YoloInferenceResponse(BaseModel):
@@ -90,6 +100,13 @@ class YoloCatalogResponse(BaseModel):
 
 
 YOLO_PROFILES = {
+    "sam3_text_7_segmentation": {
+        "id":"sam3_text_7_segmentation", "name":"SAM3 Text · 7 classes · Instance + Semantic Segmentation",
+        "framework":"Meta SAM3", "task":"2d_semantic_segmentation", "weight_name":"sam3.pt",
+        "description":"Text prompts: car, person, bicycle, bus, van, motorcycle, truck. True pixel masks and lossless indexed labels.",
+        "ckpt_path":str(YOLO_CKPT_ROOT / "sam3.pt"),"default_score_threshold":.5,
+        "class_names":["Vehicle","Pedestrian","Bicycle","bus","van","motorcycle","truck"]
+    },
     "yolo26l_2d_detection": {
         "id": "yolo26l_2d_detection",
         "name": "YOLO26 Large 2D Object Detection",
@@ -162,6 +179,12 @@ class YoloEngine:
                 [[float(point[0]), float(point[1])] for point in polygon.tolist()]
             ]
 
+        inference=None
+        if masks is not None and getattr(masks,'data',None) is not None:
+            from yolo.mask_codec import encode_mask
+            mask=masks.data[annotation_index].detach().cpu().numpy()>.5
+            if list(mask.shape)!=list(result.orig_shape):raise ValueError('Retina mask must match original image size')
+            inference=dict(segmentation=True,**encode_mask(mask))
         return YoloAnnotation(
             id=f"{frame_index}-{annotation_index}",
             class_name=class_name,
@@ -174,10 +197,14 @@ class YoloEngine:
             ),
             mask_polygons=mask_polygons,
             source_model=model_name,
+            inference=inference,
         )
 
     def infer(self, request: YoloInferenceRequest) -> YoloInferenceResponse:
         profile = self._resolve_profile(request.model_id)
+        if profile['id']=='sam3_text_7_segmentation':
+            from yolo.sam3_text import engine
+            return YoloInferenceResponse.model_validate(engine.infer(request,profile))
         model_name = profile["name"]
         model = self._load_model(profile["ckpt_path"])
 
@@ -187,7 +214,7 @@ class YoloEngine:
             if not image_path.exists():
                 raise FileNotFoundError(f"Image file not found: {item.image_path}")
 
-            predictions = model.predict(source=str(image_path), verbose=False, retina_masks=True)
+            predictions = model.predict(source=str(image_path), verbose=False, retina_masks=True,conf=request.score_threshold if request.score_threshold is not None else .25)
             if not predictions:
                 results.append(YoloInferenceResult(frame_index=item.frame_index, annotations=[]))
                 continue
@@ -205,7 +232,11 @@ class YoloEngine:
                         )
                     )
 
-            results.append(YoloInferenceResult(frame_index=item.frame_index, annotations=annotations))
+            if profile['task'] in ('2d_semantic_segmentation','instance_segmentation') and annotations and any(not a.inference for a in annotations):
+                raise RuntimeError('Segmentation model returned boxes without pixel masks')
+            for a in annotations:
+                a.inference=dict(a.inference or {},model_id=profile['id'],checkpoint=profile['weight_name'])
+            results.append(YoloInferenceResult(frame_index=item.frame_index, annotations=annotations,image_size=[prediction.orig_shape[1],prediction.orig_shape[0]],model_id=profile['id']))
 
         return YoloInferenceResponse(
             model_id=profile["id"],

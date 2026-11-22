@@ -37,6 +37,7 @@ def _create_openpcdet_logger():
 class InferenceItem(BaseModel):
     frame_index: int
     pointcloud_path: str
+    organized_pointcloud_path: str | None = None
 
 
 class InferenceRequest(BaseModel):
@@ -87,6 +88,7 @@ class ModelProfile(BaseModel):
     ckpt_path: str
     class_names: list[str]
     preprocess_point_cloud_range: list[float] | None = None
+    preprocess_options: dict[str, Any] = Field(default_factory=dict)
     default_score_threshold: float = 0.1
     is_available: bool
     provider: str = "openpcdet"
@@ -111,6 +113,8 @@ def _normalize_points(
     preprocess_point_cloud_range: list[float] | tuple[float, ...] | None = None,
     model_point_cloud_range: list[float] | tuple[float, ...] | None = None,
     target_num_point_features: int | None = None,
+    normalize_intensity: bool = True,
+    max_points: int | None = 120000,
 ) -> np.ndarray:
     if getattr(points.dtype, "names", None):
         points = structured_to_unstructured(points)
@@ -152,7 +156,7 @@ def _normalize_points(
         )
         points = points[range_mask]
 
-    if points.shape[0]:
+    if points.shape[0] and normalize_intensity:
         intensity = points[:, 3]
         intensity_min = float(intensity.min())
         intensity_max = float(intensity.max())
@@ -171,8 +175,7 @@ def _normalize_points(
         )
         points = points[range_mask]
 
-    max_points = 120000
-    if points.shape[0] > max_points:
+    if max_points and points.shape[0] > max_points:
         sample_indices = np.linspace(0, points.shape[0] - 1, max_points, dtype=np.int64)
         points = points[sample_indices]
 
@@ -184,6 +187,8 @@ def _load_points(
     preprocess_point_cloud_range: list[float] | tuple[float, ...] | None = None,
     model_point_cloud_range: list[float] | tuple[float, ...] | None = None,
     target_num_point_features: int | None = None,
+    preprocess_options: dict | None = None,
+    organized_pointcloud_path: str | None = None,
 ) -> np.ndarray:
     path = Path(pointcloud_path)
     if not path.exists():
@@ -194,11 +199,17 @@ def _load_points(
         points = np.load(path)
     else:
         raise ValueError(f"Unsupported point cloud format: {path.suffix}")
+    options=preprocess_options or {}
+    if options:
+        from app.radelft_preprocess import preprocess_points
+        points=preprocess_points(points,options,organized_pointcloud_path)
     return _normalize_points(
         points,
         preprocess_point_cloud_range=preprocess_point_cloud_range,
         model_point_cloud_range=model_point_cloud_range,
         target_num_point_features=target_num_point_features,
+        normalize_intensity=options.get('intensity_mode','legacy_minmax') != 'native',
+        max_points=options.get('max_points',120000),
     )
 
 
@@ -206,6 +217,7 @@ class OpenPCDetEngine:
     def __init__(self) -> None:
         self._inference_count = 0
         self._model_refresh_interval = max(0, int(os.getenv("MODEL_REFRESH_INTERVAL", "0")))
+        self._cuda_cleanup_interval = max(1, int(os.getenv('CUDA_CLEANUP_INTERVAL','32')))
 
     def _resolve_profile(self, profile_id: str | None) -> dict:
         resolved_profile_id = profile_id or DEFAULT_MODEL_PROFILE_ID
@@ -239,6 +251,9 @@ class OpenPCDetEngine:
 
         cfg = copy.deepcopy(base_cfg)
         cfg_from_yaml_file(cfg_file, cfg)
+        if cfg.MODEL.NAME == 'VoxelNeXt':
+            from app.voxelnext_support import register_voxelnext
+            register_voxelnext()
         model_logger = _create_openpcdet_logger()
 
         class ModelDataset(DatasetTemplate):
@@ -257,7 +272,13 @@ class OpenPCDetEngine:
         )
         model = build_network(model_cfg=cfg.MODEL, num_class=len(cfg.CLASS_NAMES), dataset=dataset)
         use_cuda = torch.cuda.is_available()
-        model.load_params_from_file(filename=ckpt_file, logger=model_logger, to_cpu=not use_cuda)
+        checkpoint=torch.load(ckpt_file,map_location='cpu',weights_only=True)
+        state,updated=model._load_state_dict(checkpoint['model_state'],strict=False)
+        missing=sorted(set(dict(model.named_parameters()))-set(updated))
+        if missing:
+            raise ValueError(f'Checkpoint/config mismatch: missing trained parameters {missing[:8]}')
+        model_logger.info('Verified checkpoint parameters (%d/%d state keys)',len(updated),len(state))
+        del checkpoint,state,updated
         model.to(torch.device("cuda:0" if use_cuda else "cpu"))
         model.eval()
         return model, cfg, use_cuda
@@ -345,7 +366,8 @@ class OpenPCDetEngine:
             if refresh_due:
                 del model
                 self._load_model.cache_clear()
-            torch.cuda.empty_cache()
+            if refresh_due or self._inference_count % self._cuda_cleanup_interval == 0:
+                torch.cuda.empty_cache()
         return results
 
     def infer(self, request: InferenceRequest) -> InferenceResponse:
@@ -372,6 +394,8 @@ class OpenPCDetEngine:
                 preprocess_point_cloud_range=preprocess_point_cloud_range,
                 model_point_cloud_range=model_point_cloud_range,
                 target_num_point_features=target_num_point_features,
+                preprocess_options=profile.get('preprocess_options'),
+                organized_pointcloud_path=item.organized_pointcloud_path,
             )
             if points.size == 0:
                 results.append(InferenceResult(frame_index=item.frame_index, annotations=[]))

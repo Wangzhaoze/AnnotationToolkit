@@ -153,17 +153,11 @@ def _layer_availability(adapter, frame_index: int, summary: dict, semantic_avail
         )
     radar_layers = {}
     for name in summary.get("radar", {}):
-        cache_status = adapter.get_ramap_cache_status() or {}
-        cache_running = bool(cache_status.get("running"))
-        cache_ready = bool(cache_status.get("intensity_available"))
-        intensity_reason = "RAMap intensity cache is being prepared" if cache_running else "RAMap intensity cache is not available"
-        if cache_ready:
-            intensity_reason = "No RAMap intensity for this frame"
         radar_layers[name] = _sensor_layer_availability(
             intensity_available=bool(adapter.get_radar_preview_path(frame_index, name)),
             semantic_available=bool(semantic_available.radar.get(name)),
             default_mode=(defaults.get("radar") or {}).get(name),
-            intensity_reason=intensity_reason,
+            intensity_reason="No radar intensity for this frame",
             semantic_reason="No semantic radar layer for this frame",
         )
     return FrameLayerAvailability(
@@ -179,8 +173,16 @@ def _layer_availability(adapter, frame_index: int, summary: dict, semantic_avail
     )
 
 
+@router.get("/sequences/{sequence_id}/frames/{frame_index}/calibration")
+def get_frame_calibration(sequence_id: str, frame_index: int):
+    try:
+        return dataset_registry.get(sequence_id).adapter.get_frame_calibration(frame_index)
+    except (KeyError, IndexError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
 @router.get("/sequences/{sequence_id}/frames/{frame_index}")
-def get_frame(sequence_id: str, frame_index: int):
+def get_frame(sequence_id: str, frame_index: int, annotation_layer: str = "current"):
     try:
         state = dataset_registry.get(sequence_id)
         summary = state.adapter.get_frame_summary(frame_index)
@@ -196,7 +198,10 @@ def get_frame(sequence_id: str, frame_index: int):
         sequence_id=sequence_id,
         frame_index=frame_index,
         timestamp=summary["timestamp"],
-        annotations=annotation_store.get_annotations(sequence_id, frame_index),
+        annotations=(annotation_store.get_detection_source_annotations(sequence_id, frame_index) if annotation_layer == 'detections'
+                     else annotation_store.get_legacy_detection_annotations(sequence_id,frame_index) if annotation_layer=='legacy_detections'
+                     else annotation_store.get_previous_tracking_annotations(sequence_id,frame_index) if annotation_layer=='previous_tracks'
+                     else annotation_store.get_annotations(sequence_id, frame_index)),
         annotations_2d=annotation_store.get_annotations_2d(sequence_id, frame_index),
         asset_urls=FrameAssetUrls(
             lidar=(f"/sequences/{sequence_id}/frames/{frame_index}/lidar" if summary.get("lidar_path") else None),
@@ -235,7 +240,7 @@ def get_frame(sequence_id: str, frame_index: int):
         ),
         semantic_available=semantic_available,
         layer_availability=layer_availability,
-        calibration=state.adapter.get_metadata().calibration,
+        calibration=state.adapter.get_frame_calibration(frame_index),
         camera=summary["camera"],
         radar=summary["radar"],
     )
@@ -298,7 +303,7 @@ def get_camera_semantic_asset(sequence_id: str, frame_index: int, camera_name: s
 def get_radar_preview(sequence_id: str, frame_index: int, radar_name: str):
     try:
         adapter = dataset_registry.get(sequence_id).adapter
-        path = adapter.get_radar_preview_path(frame_index, radar_name)
+        path = adapter.get_radar_preview_asset_path(frame_index, radar_name)
         if not path:
             raise HTTPException(status_code=404, detail="Radar frame not available")
         path = Path(path)

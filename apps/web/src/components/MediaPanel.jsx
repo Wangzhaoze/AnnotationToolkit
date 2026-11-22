@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { getAnnotationColor, hexToRgba } from "../lib/annotationColors";
+import { getAnnotationColor, getTrackedAnnotationColor, hexToRgba } from "../lib/annotationColors";
 import { getCameraProjectionCalibration, projectAnnotationToImage } from "../lib/cameraProjection";
 
 const FALLBACK_FRAME_WIDTH = 1600;
@@ -145,19 +145,21 @@ function drawProjectedBoxes(metrics, annotations, classNames, calibration) {
       annotation,
       projection: projectAnnotationToImage(annotation, calibration)
     }))
-    .filter((entry) => entry.projection)
+    .filter((entry) => entry.projection && entry.projection.bounds.maxX >= 0 && entry.projection.bounds.minX < metrics.sourceWidth && entry.projection.bounds.maxY >= 0 && entry.projection.bounds.minY < metrics.sourceHeight)
     .sort((left, right) => right.projection.depth - left.projection.depth);
 
   projectedAnnotations.forEach(({ annotation, projection }) => {
-    const color = getAnnotationColor(annotation.class_name, classNames);
+    const color = getTrackedAnnotationColor(annotation, classNames);
     const strokeColor = color;
     const fillColor = hexToRgba(color, 0.16);
-    const labelText = annotation.class_name;
+    const motionTag = annotation.motion_state === "static" ? "S" : annotation.motion_state === "dynamic" ? "D" : "?";
+    const labelText = annotation.track_id ? `${annotation.track_id} ${motionTag}${annotation.source_stage === "detected" ? "" : "*"} ${annotation.class_name}` : annotation.class_name;
     const labelX = Math.max(0, Math.min(metrics.sourceWidth, projection.bounds.minX));
     const labelY = Math.max(18, Math.min(metrics.sourceHeight, projection.bounds.minY - 8));
     const labelCanvas = mapImagePointToCanvas({ u: labelX, v: labelY }, metrics);
 
     metrics.context.save();
+    if (["predicted", "interpolated"].includes(annotation.source_stage)) metrics.context.setLineDash([9, 5]);
     metrics.context.lineWidth = 2.2;
     metrics.context.strokeStyle = strokeColor;
     metrics.context.fillStyle = fillColor;
@@ -173,12 +175,12 @@ function drawProjectedBoxes(metrics, annotations, classNames, calibration) {
       metrics.context.stroke();
     });
 
-    metrics.context.font = "600 14px 'Segoe UI', sans-serif";
+    metrics.context.font = "600 34px 'Segoe UI', sans-serif";
     const textWidth = metrics.context.measureText(labelText).width;
     metrics.context.fillStyle = "rgba(7, 16, 24, 0.82)";
-    metrics.context.fillRect(labelCanvas.x - 6, labelCanvas.y - 16, textWidth + 12, 20);
+    metrics.context.fillRect(labelCanvas.x - 6, labelCanvas.y - 34, textWidth + 12, 42);
     metrics.context.strokeStyle = strokeColor;
-    metrics.context.strokeRect(labelCanvas.x - 6, labelCanvas.y - 16, textWidth + 12, 20);
+    metrics.context.strokeRect(labelCanvas.x - 6, labelCanvas.y - 34, textWidth + 12, 42);
     metrics.context.fillStyle = strokeColor;
     metrics.context.fillText(labelText, labelCanvas.x, labelCanvas.y - 2);
     metrics.context.restore();

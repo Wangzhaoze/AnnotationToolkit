@@ -55,9 +55,119 @@ If your checkpoints live somewhere else, override `WORKER_CKPT_ROOT` in your she
 
 Open the toolkit:
 
-- Web UI: http://localhost:3300
+- Annotation Studio (new review/editing UI), two synchronized ports: http://localhost:3400 (view: 3D / BEV /
+  camera) and http://localhost:3401 (edit: queue / track / three-view / inspector)
+- Web UI (original, kept as backup): http://localhost:3300
 - API: http://localhost:8000
 - Worker Base: http://localhost:8010
+
+### RaDelft Scene6 v4
+
+The RaDelft plugin includes the accepted Scene6 v4 calibration and its matching
+scan-motion cache under `services/datasets/radelft/calibration/Scene6`.
+The dataset is mounted read-only; generated point clouds and radar previews are
+stored under `storage/cache/radelft`. Radar previews are generated on demand by
+default; set `RADELFT_RAMAP_PREPROCESS_ON_LOAD=1` to preprocess the full sequence.
+
+The adapter preserves the v4 rectified intrinsics and static sensor matrices,
+deskews organized LiDAR scans to their header time, and aligns box projection to
+the matched camera timestamp. Both model inference and display use that corrected
+point geometry. No additional hand-tuned rotations are applied. Existing annotations
+made under older calibration/point timing have a different sequence identity.
+
+For a reproducible example, load RaDelft / Scene6 and inspect LiDAR index 610
+(the timeline shows frame 611 because it counts from one). The sample project is
+`storage/projects/RaDelft-Scene6-v4`; exported results are in
+`reports/radelft_scene6_v4`. Run `python scripts/radelft_v4_demo.py --frame 610`
+after opening/loading the sequence to reproduce the real PV-RCNN inference and
+camera overlay. Detections are proposals, not reviewed ground truth.
+
+Adapter geometry tests run without GPU:
+
+```bash
+docker compose run --rm --no-deps api python -m unittest discover -s tests -v
+```
+
+The current complete Scene6 baseline is managed in
+`D:/Datasets/RaDelft/annotation_v1` (open its `index.html`). This directory is the
+editable Toolbox project, with all 2793 frame records, frozen exports, accepted
+calibration, navigation audit, code snapshots, installed weights and derived
+point caches. `start_toolbox.ps1` starts its archived code and opens the project.
+The active deployment mounts that directory's calibration and checkpoints;
+`TOOLBOX_STATE_ROOT` stores runtime state within the bundle. Raw Scene6 remains
+read-only at its existing location. PV-RCNN proposals use score >=0.3 and the
+frontal KITTI input ROI x=[0,70.4], y=[-40,40], z=[-3,1] metres. They are unreviewed
+and have no persistent track IDs; frame coverage does not imply 360-degree labels.
+
+Scene6 now also has a separate LiDAR-only offline tracking layer. The tracker
+adapts CamLabel3D's class-wise assignment, tracklet joining and offline trajectory
+smoothing to full-SE3 LiDAR map poses. It accepts original detections strictly
+above score 0.5, uses robust fixed track dimensions, and validates interpolation
+and past/future propagation against the actual LiDAR points. Its fixed scene map
+preserves vertical motion and is not surveyed geodetic ground truth.
+
+Open `annotation_v1/tracking/Scene6/lidar_only_v1/index.html` for the full-scene
+comparison video, track summary, provenance and validation. In Show, use
+**3D annotation layer** to switch between the current tracked annotations and
+original detections. Track colors are stable; S/D/? means static/dynamic/uncertain,
+and starred/dashed camera boxes are generated fills. Tracking publishes a complete
+new layer through `active_layer.json`; raw frame JSON remains intact. Manual box
+edits are saved to the active layer and protected from the next automatic run.
+Use the full scene for scene-wide identities; partial runs have a separate ID
+namespace and need identity review at their range boundaries.
+
+### Annotation Studio
+
+`apps/studio` is a new frontend for fast hybrid annotation review (React + TypeScript +
+three.js, dockable panels). It talks to the same API through `/api` (nginx in the `studio`
+container) and adds `/studio/*` endpoints in `services/api/app/routers/studio.py`.
+
+- **Problem queue**: camera-review issues grouped per track / missing-object group, plus
+  LiDAR-only consistency checks (short tracks, unsupported fills, heading flips, fragmented
+  tracks, class flicker), ranked by priority with frame ranges.
+- **Synchronized views**: LiDAR 3D (perspective / BEV / chase), camera with projected boxes,
+  SAM3 masks and LiDAR overlay, radar, box three-view editor, whole-sequence timeline heatmap.
+- **Fix suggestions** (optional, on request in the inspector): geometry refits, class changes,
+  track extension, keyframe+interpolation for repeated missing objects, with camera metrics
+  before/after.
+- **Object-level editing**: one track ID is one object. Class and size always apply to every
+  frame of the track; position and heading apply to the current frame, unless the object is set
+  static, which pins one map-frame pose for all frames (`set_static` / `set_motion` track ops) and
+  fills the box into every frame where the object is within 60 m with returns inside the box
+  (`POST /studio/{sid}/tracks/{tid}/static-span`, read-only preview; frames other tracks hold are
+  listed for merging instead).
+  Gizmo, three-view drag handles, keyboard nudges, fit-to-points, auto-yaw, range
+  interpolate/accept/delete, merge, detector proposals for the current frame.
+- **Issue focus**: clicking a queue item opens its object in every view and the track panel;
+  other boxes fade (`H`). A missing object gets a white editable box. ✓ on the box (`Enter`)
+  saves the object's changes in every frame (or confirms an unchanged box); the issue's
+  "Issue done" button then lights up and closes the issue, which stays in the queue marked
+  resolved. ✗ (`Ctrl+Backspace`) drops unsaved changes and undoes what was saved since the
+  object was opened. The top bar "Resolved" (`Ctrl+Enter`) resolves and moves to the next case.
+- **Two ports / monitors**: `studio` (:3400, view layout) and `studio-edit` (:3401, edit layout)
+  serve the same app; every window on any port joins a relay in the API (`/studio/sync`,
+  WebSocket), so frame, playback, open object, unsaved changes, issues and settings stay in
+  sync. Playback only advances when every window shows the frame (LiDAR and camera; a window
+  that does not answer is waited for 700 ms). Each port / window keeps its own layout; the
+  defaults come from `STUDIO_NAME` / `STUDIO_PRESET` / `STUDIO_PEERS` in `docker-compose.yml`.
+  The "Windows" menu opens the other port (on the other monitor when Chrome's window-management
+  permission is granted) or more windows on this port (`?win=<name>&preset=...`).
+- **Playback**: camera frames are fetched and decoded together with the LiDAR frame and
+  prefetched ahead, so both views change together; SAM3 masks are shown only while paused.
+- **Safety**: edits go to the camera-review child layer (parent layers never change); every
+  action stores box-level before/after snapshots with undo/redo and refuses to overwrite
+  newer edits.
+
+- **Save feedback**: unsaved new boxes show ＋, unsaved edits ✎, saved manual boxes ✓. Save / undo are
+  also in the top bar, a floating bar in the 3D view and the inspector (`Ctrl+S` saves without closing
+  issues, `Ctrl+Z`). Autosave (status bar) saves an object's changes when another object is opened.
+- **Shared point colouring**: height / intensity / distance colouring is the same in 3D, BEV, camera overlay
+  and three-view.
+- **Bilingual UI**: Chinese / English toggle at the top right (`Ctrl+L`). New UI text must be added to
+  `apps/studio/src/lib/i18n.ts` in both languages.
+
+Press `?` in the app for shortcuts and `Ctrl+K` for the command palette. Hot-reload
+development server: `docker compose --profile dev up -d studio-dev` (http://localhost:3402).
 
 Useful development commands:
 

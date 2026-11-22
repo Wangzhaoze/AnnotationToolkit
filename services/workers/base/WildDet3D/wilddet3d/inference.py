@@ -654,9 +654,15 @@ def build_model(
         @classmethod
         def _from_pretrained_config_only(cls, path, **kwargs):
             from pathlib import Path as P
+            import json
 
             from huggingface_hub import hf_hub_download
 
+            bundled_config = P(__file__).resolve().parents[1] / 'lingbot_model_config.json'
+            if bundled_config.is_file():
+                model = cls(**json.loads(bundled_config.read_text(encoding='utf-8')))
+                print('[LingbotDepth] Built structure from bundled upstream model_config; weights come from full WildDet3D checkpoint')
+                return model
             if P(path).exists():
                 cp = path
             else:
@@ -766,7 +772,10 @@ def build_model(
         )
         new_state_dict[new_key] = v
 
-    wilddet3d.load_state_dict(new_state_dict, strict=False)
+    incompatible = wilddet3d.load_state_dict(new_state_dict, strict=False)
+    print(f'[WildDet3D] Checkpoint missing keys: {len(incompatible.missing_keys)}; unexpected keys: {len(incompatible.unexpected_keys)}')
+    if incompatible.missing_keys:
+        raise RuntimeError(f'Incomplete WildDet3D checkpoint: {incompatible.missing_keys[:12]}')
     wilddet3d = wilddet3d.to(device)
     wilddet3d.eval()
 

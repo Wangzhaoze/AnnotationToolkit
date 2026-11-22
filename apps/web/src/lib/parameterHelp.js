@@ -12,11 +12,11 @@ export const PARAMETER_HELP = {
   frameEnd:
     "Last frame in the batch range. Increasing it processes more future frames and takes longer; decreasing it limits runtime and output.",
   trackingScoreGate:
-    "Minimum detection score accepted by tracking. Higher removes weak detections but can miss objects; lower keeps more objects but may create false tracks.",
+    "Only original detections strictly above this score enter LiDAR-only tracking. Default 0.5; generated boxes retain a separate source/provenance marker.",
   trackingMaxMissed:
-    "How many consecutive missed frames a track can be predicted. Higher bridges longer dropouts but may leave stale boxes; lower removes lost objects sooner.",
+    "Maximum missed-frame gap for the first association pass. Offline tracklet joining and LiDAR-supported interpolation handle later evidence separately.",
   trackingAssociationGate:
-    "Maximum 3D distance in meters for matching a detection to a track. Higher tolerates fast motion but risks ID switches; lower is stricter but may split tracks.",
+    "Upper bound on matching distance in the fixed 3D LiDAR map. Actual gates also consider time, range, dimensions and orientation.",
   trackingProcessPos:
     "Kalman process noise for position. Higher follows abrupt motion faster but is less smooth; lower is steadier but may lag moving objects.",
   trackingProcessSize:

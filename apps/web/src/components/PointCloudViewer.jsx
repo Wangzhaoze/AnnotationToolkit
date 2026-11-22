@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { TrackballControls } from "three/examples/jsm/controls/TrackballControls.js";
 import { TransformControls } from "three/examples/jsm/controls/TransformControls.js";
-import { getAnnotationColor, getSemanticColor, hexToRgbFloats } from "../lib/annotationColors";
+import { getTrackedAnnotationColor, getSemanticColor, hexToRgbFloats } from "../lib/annotationColors";
 
 function findAnnotationMesh(object) {
   let current = object;
@@ -73,7 +73,10 @@ function computePointBounds(points) {
 }
 
 function getDefaultViewPreset(bounds) {
-  const { center, distance } = bounds;
+  // A 400m scan must not make nearby annotation boxes a few pixels wide.
+  // This only frames the camera; every point remains available to pan/zoom.
+  const center = new THREE.Vector3(Math.max(0, Math.min(30, bounds.center.x)), Math.max(-10, Math.min(10, bounds.center.y)), 0);
+  const distance = Math.min(32, bounds.distance);
   return {
     position: new THREE.Vector3(center.x - distance * 1.35, center.y - distance * 0.45, center.z + distance * 0.55),
     target: center.clone(),
@@ -193,7 +196,9 @@ export default function PointCloudViewer({
           y: Number(target.scale.y.toFixed(4)),
           z: Number(target.scale.z.toFixed(4))
         },
-        yaw: Number(target.rotation.z.toFixed(4))
+        yaw: Number(target.rotation.z.toFixed(4)),
+        roll: Number(target.rotation.x.toFixed(4)),
+        pitch: Number(target.rotation.y.toFixed(4))
       });
     });
     scene.add(transformControls);
@@ -449,7 +454,7 @@ export default function PointCloudViewer({
 
     annotations.forEach((annotation) => {
       const isSelected = annotation.id === selectedAnnotationId;
-      const baseColor = new THREE.Color(getAnnotationColor(annotation.class_name, classNames));
+      const baseColor = new THREE.Color(getTrackedAnnotationColor(annotation, classNames));
       const fillColor = isSelected
         ? baseColor.clone().lerp(new THREE.Color(0xffffff), 0.18)
         : baseColor.clone();
@@ -466,7 +471,7 @@ export default function PointCloudViewer({
       );
       mesh.scale.set(annotation.size.x, annotation.size.y, annotation.size.z);
       mesh.position.set(annotation.center.x, annotation.center.y, annotation.center.z);
-      mesh.rotation.z = annotation.yaw;
+      mesh.rotation.set(annotation.roll || 0, annotation.pitch || 0, annotation.yaw, "ZYX");
       mesh.userData.annotationId = annotation.id;
 
       const wireframe = new THREE.LineSegments(

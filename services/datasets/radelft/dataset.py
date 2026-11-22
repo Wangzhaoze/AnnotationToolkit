@@ -8,21 +8,26 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
+import time
 from pathlib import Path
+from uuid import uuid4
 
 import numpy as np
 from numpy.lib.recfunctions import structured_to_unstructured
 
 from app.adapters.base import DatasetAdapter, DatasetMetadata, FrameSample, sensor_match_get
+from app.adapters.radelft_alignment import RaDelftAlignment, timestamp_ns
 from app.models import DatasetConfig, DatasetSceneOption
-from app.services.ramap_cache import RAMAP_DIR_NAME, is_ready_ramap, ramap_cache_manager, ramap_path_for_cube
+from app.services.ramap_cache import RAMAP_DIR_NAME, convert_cube_to_ramap, is_ready_ramap, ramap_cache_manager, ramap_path_for_cube
 from app.utils import nearest_match, timestamp_from_path
 
 RADELFT_CLASS_NAMES = ["Vehicle", "Pedestrian", "Bicycle"]
 RADELFT_DEFAULT_SCENE_ID = "Scene6"
 RADELFT_SCENE_IDS = [f"Scene{index}" for index in range(1, 7)]
-RADELFT_ROOT = Path("/workspace-data/radelft")
+RADELFT_ROOT = Path(os.getenv("RADELFT_DATASET_ROOT", "/workspace-data/radelft"))
 RADELFT_POSE_TOLERANCE_MS = 200.0
 
 DATASET_DEFINITION = {
@@ -108,7 +113,8 @@ def _probe_radelft_scene(scene_id: str) -> tuple[bool, str | None]:
 
 def list_dataset_scenes() -> list[DatasetSceneOption]:
     scenes: list[DatasetSceneOption] = []
-    for scene_id in RADELFT_SCENE_IDS:
+    discovered = {p.name for p in RADELFT_ROOT.glob('Scene*') if p.is_dir()}
+    for scene_id in sorted(set(RADELFT_SCENE_IDS) | discovered):
         available, reason = _probe_radelft_scene(scene_id)
         scenes.append(
             DatasetSceneOption(
@@ -122,6 +128,8 @@ def list_dataset_scenes() -> list[DatasetSceneOption]:
 
 
 def build_dataset_config(scene_id: str) -> DatasetConfig:
+    calibration_root = Path(__file__).parent / 'calibration' / scene_id
+    calibration_file = calibration_root / 'calibration.json'
     return DatasetConfig(
         adapter="radelft",
         dataset_root=str(_radelft_scene_root(scene_id)),
@@ -129,68 +137,10 @@ def build_dataset_config(scene_id: str) -> DatasetConfig:
         class_names=RADELFT_CLASS_NAMES,
         camera_tolerance_ms=50.0,
         radar_tolerance_ms=125.0,
+        calib_root=str(calibration_root) if calibration_file.is_file() else None,
+        options={'calibration_sha256': hashlib.sha256(calibration_file.read_bytes()).hexdigest(),
+                 'point_reference': 'deskew-native-header-v1'} if calibration_file.is_file() else {},
     )
-
-
-def _build_radelft_camera_transform() -> np.ndarray:
-    # Match the hand-tuned transform used by the official camera projection visualizer.
-    roll = np.radians(0.0)
-    pitch = np.radians(-85.0)
-    yaw = np.radians(90.0)
-
-    rotation_x = np.asarray(
-        [
-            [1.0, 0.0, 0.0],
-            [0.0, np.cos(roll), -np.sin(roll)],
-            [0.0, np.sin(roll), np.cos(roll)],
-        ],
-        dtype=np.float32,
-    )
-    rotation_y = np.asarray(
-        [
-            [np.cos(pitch), 0.0, np.sin(pitch)],
-            [0.0, 1.0, 0.0],
-            [-np.sin(pitch), 0.0, np.cos(pitch)],
-        ],
-        dtype=np.float32,
-    )
-    rotation_z = np.asarray(
-        [
-            [np.cos(yaw), -np.sin(yaw), 0.0],
-            [np.sin(yaw), np.cos(yaw), 0.0],
-            [0.0, 0.0, 1.0],
-        ],
-        dtype=np.float32,
-    )
-
-    rotation = rotation_z @ rotation_y @ rotation_x
-    extra_pitch = np.radians(1.0)
-    rotation_h = np.asarray(
-        [
-            [np.cos(extra_pitch), 0.0, np.sin(extra_pitch)],
-            [0.0, 1.0, 0.0],
-            [-np.sin(extra_pitch), 0.0, np.cos(extra_pitch)],
-        ],
-        dtype=np.float32,
-    )
-    rotation = rotation_h @ rotation
-
-    transform = np.eye(4, dtype=np.float32)
-    transform[:3, :3] = rotation
-    transform[:3, 3] = np.asarray([0.195, 0.207, -0.482], dtype=np.float32)
-    return transform
-
-
-RADELFT_LIDAR_TO_CAMERA_RGB = _build_radelft_camera_transform()
-
-RADELFT_CAMERA_RGB_PROJECTION = np.asarray(
-    [
-        [1422.994677, 0.0, 943.853027, 0.0],
-        [0.0, 1422.994677, 608.537918, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-    ],
-    dtype=np.float32,
-)
 
 
 def _quaternion_to_rotation_matrix(x: float, y: float, z: float, w: float) -> np.ndarray:
@@ -300,12 +250,21 @@ class RaDelftAdapter(DatasetAdapter):
             radar_cube_root = self.dataset_root / "radarcubes"
         self.radar_files = sorted(radar_cube_root.glob("Pow_Frame_*.mat"), key=_radar_cube_frame_number)
         self.radar_semantic_files = sorted((self.dataset_root / "radar_gt").glob("*.npy"))
-        self.ramap_root = self.dataset_root / RAMAP_DIR_NAME
+        self.cache_root = Path(os.getenv('RADELFT_CACHE_ROOT', '/workspace/storage/cache/radelft')) / self.dataset_root.name
+        self.ramap_root = self.cache_root / RAMAP_DIR_NAME
+        self._ramap_status_cache = None
+        self._ramap_status_checked_at = 0.0
+        self._tracking_poses = None
 
         if not self.lidar_files:
             raise ValueError(f"No LiDAR frames found under {self.ros_root / 'rslidar_points'}")
 
         self.lidar_timestamps = [timestamp_from_path(path) for path in self.lidar_files]
+        calibration_root = Path(config.calib_root) if config.calib_root else Path(__file__).parent / 'calibration' / self.dataset_root.name
+        calibration_path = calibration_root if calibration_root.is_file() else calibration_root / 'calibration.json'
+        self.alignment = RaDelftAlignment(calibration_path, self.lidar_files, self.ros_root) if calibration_path.is_file() else None
+        if self.alignment is not None:
+            self.lidar_timestamps = [int(t) / 1_000_000_000 for t in self.alignment.timestamps]
         self.camera_timestamps = [timestamp_from_path(path) for path in self.camera_files]
         self.radar_timestamps = _load_radar_cube_timestamps(radar_cube_root, self.radar_files)
         if len(self.radar_timestamps) != len(self.radar_files):
@@ -325,7 +284,7 @@ class RaDelftAdapter(DatasetAdapter):
         return len(self.timeline)
 
     def on_loaded(self) -> None:
-        if self.radar_files:
+        if self.radar_files and os.getenv('RADELFT_RAMAP_PREPROCESS_ON_LOAD', '1') != '0':
             ramap_cache_manager.ensure_cache(
                 sequence_name=self.config.sequence_name,
                 radar_files=self.radar_files,
@@ -340,6 +299,17 @@ class RaDelftAdapter(DatasetAdapter):
         return 1.0 / mean_delta if mean_delta > 0 else 0.0
 
     def _load_calibration(self) -> dict:
+        if self.alignment is not None:
+            calibration = self.alignment.metadata()
+            calibration['dataset_root'] = str(self.dataset_root)
+            camera_info_path = self.ros_root / 'ueye_left_camera_info.topic.json'
+            if camera_info_path.is_file():
+                messages = json.loads(camera_info_path.read_text(encoding='utf-8')).get('messages', [])
+                if messages:
+                    image = self.alignment.document['camera']['image']; info = messages[0]
+                    if (image['width'], image['height']) != (info['width'], info['height']):
+                        raise ValueError('RaDelft image dimensions differ from v4 calibration')
+            return calibration
         calibration: dict[str, object] = {}
         camera_info_path = self.ros_root / "ueye_left_camera_info.topic.json"
         if camera_info_path.exists():
@@ -356,8 +326,9 @@ class RaDelftAdapter(DatasetAdapter):
                     "R": first_message.get("R"),
                     "P": first_message.get("P"),
                 }
-        calibration["camera_rgb_projection_matrix"] = RADELFT_CAMERA_RGB_PROJECTION.tolist()
-        calibration["camera_rgb_lidar_to_camera"] = RADELFT_LIDAR_TO_CAMERA_RGB.tolist()
+        # A new scene needs its own checked static/timing calibration. Never silently
+        # apply Scene6 or the old official visualizer's hand-tuned Euler rotations.
+        calibration['calibration_status'] = 'No validated scene-specific extrinsic; camera projection unavailable'
         calibration["camera_rgb_frame_id"] = "left"
         calibration["lidar_frame_id"] = "rslidar"
         if self.pose_path.exists():
@@ -489,15 +460,24 @@ class RaDelftAdapter(DatasetAdapter):
         return sensor_match_get(match, "path")
 
     def get_radar_preview_path(self, index: int, radar_name: str) -> Path | str | None:
-        cache_status = self.get_ramap_cache_status()
-        if not cache_status or not cache_status.get("intensity_available"):
-            return None
         summary = self.timeline[index]
         match = summary.get("radar", {}).get(radar_name)
         match_index = sensor_match_get(match, "index")
         if not match or not sensor_match_get(match, "available") or match_index is None or match_index >= len(self.radar_files):
             return None
         ramap_path = ramap_path_for_cube(self.radar_files[match_index], self.ramap_root)
+        # A planned path advertises an on-demand asset without decoding its cube.
+        if os.getenv('RADELFT_RAMAP_PREPROCESS_ON_LOAD', '1') == '0':
+            return ramap_path
+        return ramap_path if is_ready_ramap(ramap_path) else None
+
+    def get_radar_preview_asset_path(self, index: int, radar_name: str) -> Path | str | None:
+        ramap_path = self.get_radar_preview_path(index, radar_name)
+        if ramap_path is None:
+            return None
+        match_index = sensor_match_get(self.timeline[index]['radar'][radar_name], 'index')
+        if not is_ready_ramap(ramap_path) and os.getenv('RADELFT_RAMAP_PREPROCESS_ON_LOAD', '1') == '0':
+            convert_cube_to_ramap(self.radar_files[match_index], ramap_path)
         return ramap_path if is_ready_ramap(ramap_path) else None
 
     def get_ramap_cache_status(self) -> dict | None:
@@ -506,9 +486,13 @@ class RaDelftAdapter(DatasetAdapter):
             return status
         if not self.radar_files:
             return None
+        # Directory enumeration on a Windows bind mount is costly. Status belongs
+        # to the status endpoint, and periodic polling shares this bounded cache.
+        if self._ramap_status_cache is not None and time.monotonic() - self._ramap_status_checked_at < 5.0:
+            return dict(self._ramap_status_cache)
         total = len(self.radar_files)
         ready = sum(1 for path in self.radar_files if is_ready_ramap(ramap_path_for_cube(path, self.ramap_root)))
-        return {
+        result = {
             "sequence_name": self.config.sequence_name,
             "ramap_root": str(self.ramap_root),
             "total_frames": total,
@@ -526,6 +510,9 @@ class RaDelftAdapter(DatasetAdapter):
             "error": None,
             "failures": [],
         }
+        self._ramap_status_cache = result
+        self._ramap_status_checked_at = time.monotonic()
+        return dict(result)
 
     def get_layer_defaults(self, index: int) -> dict:
         return {
@@ -537,12 +524,73 @@ class RaDelftAdapter(DatasetAdapter):
         }
 
     def get_ego_pose(self, index: int) -> list[list[float]] | None:
+        if self.alignment is not None:
+            # gps_odom describes an_device, not the native LiDAR. v4 explicitly
+            # leaves the full static ego SE3 unknown; do not fabricate it here.
+            return None
         summary = self.timeline[index]
         return self._ego_pose(summary["timestamp"])
 
+    def _load_tracking_odometry(self):
+        if self._tracking_poses is not None:
+            return
+        root = Path(os.getenv('RADELFT_TRACKING_POSE_ROOT', '/annotation-v1/odometry'))
+        path = root / self.dataset_root.name / 'lidar_tracking_v1/poses.npz'
+        if not path.is_file():
+            raise ValueError(f'Full-SE3 LiDAR tracking odometry is required: {path}')
+        with np.load(path, allow_pickle=False) as data:
+            poses = data['T_map_from_lidar'].copy()
+            if self.alignment is None or str(data['calibration_sha256']) != self.alignment.sha256:
+                raise ValueError('Tracking poses do not match the accepted calibration')
+            if not np.array_equal(data['timestamps_ns'], self.alignment.timestamps) or poses.shape != (len(self), 4, 4) or not np.isfinite(poses).all():
+                raise ValueError('Tracking poses do not match scene frames')
+            self._tracking_poses = poses
+            self._tracking_pose_review = data['review_required'].copy()
+            self._tracking_world_frame = str(data['world_frame'])
+
+    def get_tracking_pose(self, index: int) -> list[list[float]]:
+        self._load_tracking_odometry()
+        return self._tracking_poses[index].tolist()
+
+    def get_tracking_pose_info(self, index: int) -> dict:
+        self._load_tracking_odometry()
+        return {'world_frame': self._tracking_world_frame, 'review_required': bool(self._tracking_pose_review[index]),
+                'source': 'header-time LiDAR SE3 registration; local scene map, not surveyed geodetic coordinates'}
+
+    def get_frame_calibration(self, index: int) -> dict:
+        if self.alignment is None:
+            return self.calibration
+        result = dict(self.calibration)
+        camera = self.timeline[index]['camera']['rgb']
+        if camera['available']:
+            camera_ns = timestamp_ns(Path(camera['path']))
+            result['camera_rgb_lidar_to_camera'] = self.alignment.camera_transform(index, camera_ns).tolist()
+            result['motion_alignment'] = {'per_point_deskew': True, 'camera_pose_aligned': True,
+                'reference': 'native LiDAR header', 'lidar_timestamp_ns': int(self.alignment.timestamps[index]),
+                'camera_timestamp_ns': camera_ns, 'camera_delta_ns': camera_ns - int(self.alignment.timestamps[index])}
+        return result
+
+    def get_inference_pointcloud_path(self, index: int) -> str:
+        if self.alignment is None:
+            return self.timeline[index]['lidar_path']
+        source = self.lidar_files[index]; info = source.stat()
+        identity = hashlib.sha256(f'deskew-native-header-v1:{self.alignment.sha256}:{info.st_size}:{info.st_mtime_ns}'.encode()).hexdigest()[:20]
+        output = self.cache_root / 'points' / identity / source.name
+        if not output.is_file():
+            points = self.alignment.load_points(source, index)
+            output.parent.mkdir(parents=True, exist_ok=True)
+            temporary = output.with_name(f'.{output.stem}.{uuid4().hex}.tmp')
+            try:
+                with temporary.open('wb') as stream:
+                    np.save(stream, points, allow_pickle=False)
+                temporary.replace(output)
+            finally:
+                temporary.unlink(missing_ok=True)
+        return str(output)
+
     def get_frame(self, index: int) -> FrameSample:
         summary = self.timeline[index]
-        lidar_points = _load_lidar_points(Path(summary["lidar_path"]))
+        lidar_points = _load_lidar_points(Path(self.get_inference_pointcloud_path(index)))
         return FrameSample(
             frame_index=index,
             timestamp=summary["timestamp"],
@@ -550,14 +598,14 @@ class RaDelftAdapter(DatasetAdapter):
             lidar_path=summary["lidar_path"],
             camera_frames=summary["camera"],
             radar_frames=summary["radar"],
-            calibration=self.calibration,
+            calibration=self.get_frame_calibration(index),
             ego_pose=None,
         )
 
     def get_metadata(self) -> DatasetMetadata:
         return DatasetMetadata(
             sequence_name=self.config.sequence_name,
-            class_names=self.config.class_names,
+            class_names=list(dict.fromkeys([*self.config.class_names, "bus", "truck", "van", "motorcycle"])),
             fps=self.fps,
             calibration=self.calibration,
         )
