@@ -1,9 +1,49 @@
 import { Fragment, useEffect, useState } from "react";
-import { Bot, CheckCheck, Cpu, Layers3, Loader2, Play, ScanSearch, X } from "lucide-react";
+import { Anchor, Bot, CheckCheck, Cpu, Layers3, Loader2, Play, ScanSearch, X } from "lucide-react";
 import { api } from "../lib/api";
 import { CATEGORY_COLORS, className, classColor, fixed } from "../lib/labels";
 import type { EvalResult, Job, ModelProfile } from "../lib/types";
-import { adoptProposal, currentBoxes, select, setState, toast, useI18n, useStudio } from "../store";
+import { adoptProposal, afterStaticPin, canEdit, currentBoxes, select, setState, toast, useI18n, useStudio } from "../store";
+
+type StaticPlan = { tracks: number; boxes: number; filled: number; overlaps: number };
+
+/** Pin every static object and fill it into the frames where it is seen (preview first, one undoable action). */
+function StaticPins() {
+  const s = useStudio();
+  const { t } = useI18n();
+  const [plan, setPlan] = useState<StaticPlan | null>(null);
+  const [busy, setBusy] = useState<"plan" | "apply" | null>(null);
+  const run = async (what: "plan" | "apply") => {
+    if (!s.sid || (what === "apply" && (!canEdit() || !window.confirm(t("auto.staticConfirm", { n: plan?.tracks ?? 0, f: plan?.filled ?? 0 }))))) return;
+    setBusy(what);
+    try {
+      if (what === "plan") setPlan(await api.staticPlan(s.sid));
+      else {
+        const r = await api.staticApply(s.sid);
+        await afterStaticPin(r);
+        setPlan(null);
+      }
+    } catch (e) {
+      toast(t("toast.opFailed", { msg: (e as Error).message }), "error");
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <div className="section">
+      <h4><Anchor size={12} /> {t("auto.static")}</h4>
+      <p className="muted" style={{ marginTop: 0 }}>{t("auto.staticHint")}</p>
+      {plan ? <div className="static-fill" style={{ marginBottom: 8 }}>{t("auto.staticPlan", { n: plan.tracks, b: plan.boxes, f: plan.filled, o: plan.overlaps })}</div> : null}
+      <div className="row">
+        <button className="btn sm" disabled={!!busy} onClick={() => void run("plan")}>{busy === "plan" ? <Loader2 size={12} className="spin" /> : <ScanSearch size={12} />} {t("auto.staticPreview")}</button>
+        <button className="btn sm primary" disabled={!plan || !!busy || s.mode !== "edit"} onClick={() => void run("apply")}>
+          {busy === "apply" ? <Loader2 size={12} className="spin" /> : <Anchor size={12} />} {t("auto.staticApply")}
+        </button>
+      </div>
+      {busy ? <div className="hint" style={{ marginTop: 6 }}>{t("auto.staticSlow")}</div> : null}
+    </div>
+  );
+}
 
 export default function AutomationPanel() {
   const s = useStudio();
@@ -75,6 +115,7 @@ export default function AutomationPanel() {
   return (
     <div className="panel">
       <div className="panel-body">
+        <StaticPins />
         <div className="section">
           <h4><ScanSearch size={12} /> {t("auto.detect")}</h4>
           <div className="col">

@@ -25,7 +25,7 @@ from app.services.camera_review import ReviewConflict, save
 from app.services.camera_review_geometry import decode_mask, fingerprint
 from app.services.studio_geometry import (FAMILY, annotation_class, box_from_cluster, fit_to_points, from_world,
                                           interpolate_world, points_in_box, to_world, wrap, xyz)
-from app.services.studio_index import LayerIndex
+from app.services.studio_index import LayerIndex, world_yaw
 
 EDITABLE_FIELDS = ('class_name', 'center', 'size', 'yaw', 'roll', 'pitch', 'track_id', 'motion_state')
 MOTION_STATES = ('static', 'dynamic', 'uncertain')
@@ -38,7 +38,8 @@ REVIEW_REFRESH_S = 2.0
 STATIC_MIN_POINTS = 3
 CAMERA_WEIGHTS = {'ground_like_false_positive': 80, 'box_mask_misalignment': 75, 'class_mismatch': 70, 'cross_family_semantic_conflict': 65,
                   'missing_3d_candidate': 55, 'oversized_box': 55, 'undersized_box': 50}
-LIDAR_WEIGHTS = {'class_flicker': 55, 'heading_flip': 50, 'possible_fragment': 45, 'unsupported_fill': 40, 'short_track': 35}
+LIDAR_WEIGHTS = {'duplicate': 62, 'class_flicker': 55, 'heading_flip': 50, 'position_jump': 50, 'yaw_jump': 46, 'possible_fragment': 45, 'weak_support': 44,
+                 'size_jump': 40, 'unsupported_fill': 40, 'short_track': 35}
 MASK_COLORS = {'car': (60, 180, 255), 'person': (255, 90, 120), 'bicycle': (70, 230, 150), 'bus': (255, 160, 40), 'van': (190, 110, 255),
                'motorcycle': (255, 100, 220), 'truck': (240, 220, 60)}
 
@@ -70,6 +71,7 @@ class StudioService:
         self.store = store; self.registry = registry; self.review = review; self.worker_url = worker_url
         self.lock = threading.RLock(); self.indexes: dict[str, LayerIndex] = {}; self._lidar_cases: dict[str, tuple[int, list]] = {}
         self._review_cache: dict[str, dict] = {}; self._review_gen = 0; self._review_reading: set[str] = set()
+        self._run_cache: dict[str, tuple] = {}; self._static_plans: dict[str, tuple] = {}
         store.listeners.append(self._on_write)
 
     # ------------------------------------------------------------ plumbing
@@ -244,13 +246,16 @@ class StudioService:
             finally:
                 db.close()
             groups: dict[str, dict] = {}
+            static = self._static_tracks(sid)
             for iid, frame, tid, cls, typ, decision, group, hits, score in rows:
+                if tid and tid in static:
+                    continue
                 key = tid or group or iid
                 g = groups.setdefault(key, dict(id='cam:' + key, source='camera', kind='track' if tid else 'missing', track_id=tid, group_id=group,
                                                 class_name=annotation_class(cls), types={}, frames=set(), issue_ids=[], pending_ids=[], best=None, hits=hits or 0))
                 g['types'][typ] = g['types'].get(typ, 0) + 1; g['frames'].add(frame); g['issue_ids'].append(iid)
                 if decision == 'pending':
-                    g['pending_ids'].append(iid)
+                    g['pending_ids'].append(iid); g.setdefault('open_types', {}); g['open_types'][typ] = g['open_types'].get(typ, 0) + 1
                     if g['best'] is None or score > g['best'][0]:
                         g['best'] = (score, iid, frame)
             for g in groups.values():
@@ -322,6 +327,8 @@ class StudioService:
         out = []
         state = self._review_state(sid)
         rows = state['rows'].get(frame_index, [])
+        static = self._static_tracks(sid)
+        rows = [r for r in rows if not (r[1] and r[1] in static)]
         if rows:
             current = {b['id']: fingerprint(b) for b in (self.store._read_frame_payload(sid, frame_index) or {}).get('annotations', [])}
             for iid, tid, cls, cat, payload in rows:
@@ -355,6 +362,113 @@ class StudioService:
         rows.sort(key=lambda t: (t['first'], t['track_id']))
         return rows[:limit]
 
+    def _static_tracks(self, sid) -> set[str]:
+        return {tid for tid, t in self.index(sid).tracks().items() if t['motion'] == 'static'}
+
+    def objects(self, sid) -> dict:
+        """Every track with its motion and open / resolved problems, plus camera-seen objects without a box."""
+        index = self.index(sid); tracks = index.tracks()
+        out = {tid: dict({k: v for k, v in t.items() if k != 'frames'}, kind='track', open={}, resolved=0, pending_ids=[], case_ids=[], priority=0, focus=t['first'])
+               for tid, t in tracks.items()}
+        missing = []
+        for c in self.cases(sid, 'all', 'all')['items']:
+            if c['source'] == 'camera' and c['kind'] == 'missing':
+                missing.append(dict(c, track_id=None))
+                continue
+            o = out.get(c['track_id'])
+            if o is None:
+                continue
+            if c['source'] == 'camera':
+                for typ, n in (c.get('open_types') or {}).items():
+                    o['open'][typ] = o['open'].get(typ, 0) + n
+                o['pending_ids'] += c.get('pending_ids') or []; o['resolved'] += c['issues'] - c['pending']
+            elif c['status'] == 'pending':
+                o['open'][c['rule']] = o['open'].get(c['rule'], 0) + len(c['frames']); o['case_ids'].append(c['id'])
+            else:
+                o['resolved'] += 1
+            if c['status'] == 'pending' and c['priority'] > o['priority']:
+                o['priority'] = c['priority']; o['focus'] = c['keyframe']['frame_index']
+        for o in out.values():
+            o['status'] = 'open' if o['open'] else 'resolved' if o['resolved'] else 'clean'
+        items = sorted(out.values(), key=lambda o: (-o['priority'], o['first'], o['track_id']))
+        return dict(tracks=items, missing=missing)
+
+    def pin(self, sid, track_id: str) -> dict:
+        """One map pose for a static object: median position, the most common heading, median size."""
+        rows = [r for _, r in self.index(sid).track_rows(track_id) if r.get('w') and r.get('q')]
+        if not rows:
+            raise ValueError('The track has no map-frame boxes to pin')
+        w = np.median(np.array([r['w'] for r in rows]), axis=0)
+        yaws = np.array([world_yaw(r) for r in rows])
+        # The axis is the doubled-angle mean; the side is the one most boxes face.
+        axis = 0.5 * math.atan2(np.sin(2 * yaws).mean(), np.cos(2 * yaws).mean())
+        facing = axis if np.cos(yaws - axis).sum() >= 0 else wrap(axis + math.pi)
+        medoid = min(rows, key=lambda r: abs(wrap(world_yaw(r) - facing)) + 0.05 * float(np.linalg.norm(np.array(r['w']) - w)))
+        size = np.median(np.array([r['s'] for r in rows]), axis=0)
+        cls = Counter(r['class_name'] for r in rows).most_common(1)[0][0]
+        return dict(track_id=track_id, w=w.tolist(), q=list(medoid['q']), size=dict(zip('xyz', size.tolist())), class_name=cls)
+
+    def static_plan(self, sid) -> dict:
+        """Read-only: pin every static track and find the frames it is seen in without a box (one pass over the frames)."""
+        poses = self.poses(sid)
+        if poses is None:
+            raise ValueError('Pinning static tracks needs full-SE3 poses')
+        index = self.index(sid); frames = index.ensure(); tracks = index.tracks(); generation = index.generation
+        pins = {}
+        for tid, t in tracks.items():
+            if t['motion'] == 'static':
+                try:
+                    pins[tid] = self.pin(sid, tid)
+                except ValueError:
+                    continue
+        ids = list(pins); fill = {tid: [] for tid in ids}; overlaps = {tid: {} for tid in ids}
+        if ids:
+            W = np.array([pins[tid]['w'] for tid in ids])
+            local = np.einsum('fji,fpj->fpi', poses[:, :3, :3], W[None] - poses[:, None, :3, 3])
+            near = np.hypot(local[..., 0], local[..., 1]) <= STATIC_RANGE_M
+            for f in np.nonzero(near.any(axis=1))[0]:
+                f = int(f); here = {r.get('track_id') for r in frames[f]}
+                todo = [ids[k] for k in np.nonzero(near[f])[0] if ids[k] not in here]
+                if not todo:
+                    continue
+                pts = None
+                for tid in todo:
+                    pin = pins[tid]; box = dict(from_world(poses[f], pin['w'], pin['q']), size=pin['size']); c = xyz(box['center'])
+                    reach = max(0.8, 0.6 * min(pin['size']['x'], pin['size']['y']))
+                    other = next((r['track_id'] for r in frames[f] if r.get('track_id') and math.hypot(r['c'][0] - c[0], r['c'][1] - c[1]) < reach), None)
+                    if other:
+                        overlaps[tid].setdefault(other, []).append(f)
+                        continue
+                    if pts is None:
+                        pts = self._points(sid, f)
+                    radius = math.hypot(pin['size']['x'], pin['size']['y']) / 2 + 0.5
+                    near_pts = pts[(np.abs(pts[:, 0] - c[0]) < radius) & (np.abs(pts[:, 1] - c[1]) < radius)]
+                    if int(points_in_box(near_pts, box).sum()) >= STATIC_MIN_POINTS:
+                        fill[tid].append(f)
+        per_track = [dict(track_id=tid, fill=fill[tid], overlaps=overlaps[tid], existing=tracks[tid]['count']) for tid in ids]
+        plan = dict(tracks=len(ids), boxes=sum(tracks[tid]['count'] for tid in ids), filled=sum(len(v) for v in fill.values()),
+                    overlaps=sum(1 for tid in ids if overlaps[tid]), per_track=per_track)
+        with self.lock:
+            self._static_plans[sid] = (generation, pins, plan)
+        return plan
+
+    def static_apply(self, sid) -> dict:
+        """Pin every static track and fill it into the frames it is seen in, as one undoable action."""
+        with self.lock:
+            cached = self._static_plans.get(sid)
+        if not cached or cached[0] != self.index(sid).generation:
+            self.static_plan(sid)
+            with self.lock:
+                cached = self._static_plans[sid]
+        _, pins, plan = cached
+        if not pins:
+            raise ValueError('No static tracks to pin')
+        fills = {t['track_id']: t['fill'] for t in plan['per_track']}
+        ops = [dict(op='set_static', track_id=tid, w=pin['w'], q=pin['q'], size=pin['size'], class_name=pin['class_name'], fill_frames=fills.get(tid, []))
+               for tid, pin in pins.items()]
+        label = L(f'固定 {len(pins)} 个静止物体，补 {plan["filled"]} 帧', f'Pin {len(pins)} static objects, fill {plan["filled"]} frames')
+        return self.edit(sid, dict(kind='static_pin', label=label['en'], labels=label, track_ops=ops))
+
     def track(self, sid, track_id: str) -> dict:
         index = self.index(sid); info = index.tracks().get(track_id)
         if info is None:
@@ -370,12 +484,22 @@ class StudioService:
                        LEFT JOIN manual.decisions d ON i.id=d.issue_id WHERE i.track_id=? ORDER BY i.frame_index""", (track_id,))]
             finally:
                 db.close()
-        return dict({k: v for k, v in info.items() if k != 'frames'}, boxes=boxes, issues=issues)
+        decided = self._case_decisions(sid)
+        checks = [dict(id=c['id'], rule=c['rule'], frames=c['frames'], detail=c.get('detail'), merge_into=c.get('merge_into'), status=decided.get(c['id'], 'pending'))
+                  for c in self._lidar(sid) if c['track_id'] == track_id]
+        return dict({k: v for k, v in info.items() if k != 'frames'}, boxes=boxes, issues=issues, checks=checks,
+                    camera_checks=info['motion'] != 'static')
 
     # ------------------------------------------------------------ evidence
     def _segmentation(self, sid, frame_index):
-        data, run, cfg, active = self.review.locate(sid)
-        path = run / 'segmentation' / f'{frame_index:06d}.json.gz'
+        # Locating the run reads JSON over the bind mount; cache it briefly (masks are read per frame).
+        with self.lock:
+            hit = self._run_cache.get(sid)
+        if hit is None or time.monotonic() - hit[0] > REVIEW_REFRESH_S:
+            hit = (time.monotonic(), self.review.locate(sid)[1])
+            with self.lock:
+                self._run_cache[sid] = hit
+        path = hit[1] / 'segmentation' / f'{frame_index:06d}.json.gz'
         if not path.is_file():
             raise FileNotFoundError(f'No camera instance segmentation for frame {frame_index}')
         return json.loads(gzip.decompress(path.read_bytes()))
@@ -383,7 +507,8 @@ class StudioService:
     def instances(self, sid, frame_index: int) -> dict:
         seg = self._segmentation(sid, frame_index)
         rows = [dict(id=a['id'], class_name=a['class_name'], score=a['score'], bbox=[a['bbox_2d'][k] for k in ('x1', 'y1', 'x2', 'y2')],
-                     prompt=a.get('text_prompt') or a['class_name']) for a in seg.get('annotations', [])]
+                     prompt=a.get('text_prompt') or a['class_name'],
+                     polygons=[[[round(x), round(y)] for x, y in poly] for poly in a.get('mask_polygons') or []]) for a in seg.get('annotations', [])]
         return dict(frame_index=frame_index, image_size=seg.get('image_size') or [1936, 1216], model=seg.get('model_id') or seg.get('source_model'), instances=rows)
 
     def instances_png(self, sid, frame_index: int) -> bytes:
@@ -749,9 +874,9 @@ class StudioService:
                     item = dict(op='update', id=row['id'], set=dict(yaw=wrap(row['r'][2] + math.pi)))
                 elif kind == 'set_static':
                     # One map-frame pose for every frame: the object no longer moves or turns.
-                    item = dict(op='update', id=row['id'], set=dict(from_world(poses[f], op['w'], op['q']), motion_state='static'))
+                    item = dict(op='update', id=row['id'], set=dict(from_world(poses[f], op['w'], op['q']), motion_state='static'), motion_manual=True)
                 elif kind == 'set_motion':
-                    item = dict(op='update', id=row['id'], set=dict(motion_state=op['motion']), keep_geometry=True)
+                    item = dict(op='update', id=row['id'], set=dict(motion_state=op['motion']), keep_geometry=True, motion_manual=True)
                 elif kind == 'accept':
                     item = dict(op='accept', id=row['id'])
                 else:
@@ -766,7 +891,7 @@ class StudioService:
                     if not 0 <= f < len(poses):
                         raise ValueError('Frame index out of range')
                     box = dict(from_world(poses[f], op['w'], op['q']), size=size, class_name=cls, track_id=tid, id=f'{tid}-studio-{f:06d}', motion_state='static')
-                    out.setdefault(f, []).append(dict(op='add', box=box, stage='static_fill'))
+                    out.setdefault(f, []).append(dict(op='add', box=box, stage='static_fill', motion_manual=True))
             if kind == 'relabel' and op.get('interpolate_gap'):
                 target = index.track_rows(op['new_track_id'])
                 if target:
@@ -819,6 +944,8 @@ class StudioService:
                 self._validate(box); self._mark(box, action_id, pose, True, world_frame)
                 if op.get('stage'):
                     box['source_stage'] = op['stage']; box['tracking']['origin'] = 'manual_' + op['stage']
+                if op.get('motion_manual'):
+                    box['tracking']['motion_source'] = 'manual'
                 rows.append(box); by_id[box['id']] = len(rows) - 1; after[box['id']] = box
                 continue
             n = by_id.get(op['id'])
@@ -845,6 +972,8 @@ class StudioService:
                         changes[k] = float(changes[k])
                 geometry = any(k in changes for k in ('center', 'size', 'yaw', 'roll', 'pitch'))
                 updated.update(changes); self._validate(updated); self._mark(updated, action_id, pose, geometry and not op.get('keep_geometry'), world_frame)
+                if op.get('motion_manual'):
+                    updated['tracking']['motion_source'] = 'manual'
                 if op.get('stage'):
                     updated['source_stage'] = op['stage']; updated['tracking']['origin'] = 'manual_' + op['stage']
             else:

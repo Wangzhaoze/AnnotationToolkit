@@ -14,7 +14,7 @@
 </div>
 
 </bn>
-Radar Annotation Toolkit is a web-based annotation and automation workspace for multi-sensor perception data. It focuses on fast hybrid 3D bounding box annotation: model-assisted 3D detection and LiDAR tracking label every frame, camera-assisted review flags likely false positives, misses and misfits, and **Annotation Studio** turns those flags into a queue that a reviewer fixes object by object.
+Radar Annotation Toolkit is a web-based annotation and automation workspace for multi-sensor perception data. It focuses on fast hybrid 3D bounding box annotation: model-assisted 3D detection and LiDAR tracking label every frame, camera-assisted review flags likely false positives, misses and misfits, and **Annotation Studio** lists every track with its problems so a reviewer fixes them object by object.
 
 
 ## GUI Overview
@@ -61,7 +61,7 @@ If your checkpoints live somewhere else, override `WORKER_CKPT_ROOT` in your she
 Open the toolkit:
 
 - Annotation Studio, two synchronized ports: http://localhost:3400 (view: 3D / BEV / camera / radar) and
-  http://localhost:3401 (edit: queue / track / three-view / inspector). Open one per monitor; either
+  http://localhost:3401 (edit: track list / three-view / camera / track detail). Open one per monitor; either
   port can show any panel (Layout menu).
 - API: http://localhost:8000
 - Worker Base: http://localhost:8010
@@ -128,28 +128,37 @@ containers); its review and editing endpoints are `/studio/*` in
 
 - **Project & dataset**: click the breadcrumb in the top bar (or start without a loaded
   dataset) to open or create a project folder and load a dataset scene.
-- **Problem queue**: camera-review issues grouped per track / missing-object group, plus
-  LiDAR-only consistency checks (short tracks, unsupported fills, heading flips, fragmented
-  tracks, class flicker), ranked by priority with frame ranges.
+- **View / edit mode**: the toggle at the top right (`Ctrl+E`, shared by all windows). View
+  mode shows the latest annotations and refuses every change (no gizmo, read-only three-view
+  and track detail); only edit mode changes annotations.
 - **Synchronized views**: LiDAR 3D (perspective / BEV / chase), camera with projected boxes,
   SAM3 masks and LiDAR overlay, radar, box three-view editor, whole-sequence timeline heatmap.
-- **Fix suggestions** (optional, on request in the inspector): geometry refits, class changes,
-  track extension, keyframe+interpolation for repeated missing objects, with camera metrics
-  before/after.
+  The open object is white, other boxes fade (`H`).
+- **Track list**: every track with its motion (static / moving / uncertain: from its map
+  positions, unless set by hand), class and open problems, plus camera-seen objects that have
+  no box (missed objects). Filters by status, motion, class and problem type; `[` / `]` jump
+  between objects with open problems.
+- **Track detail**: one panel for one object (track ID): its problems and where they occur,
+  class and size (every frame; unify size), motion, the pose in the current frame (numeric),
+  and track actions (delete the box in this frame, add a box in this frame, interpolate a gap,
+  delete the track, merge into another track, operate on a frame range). The bar at the bottom
+  is the only place where changes are confirmed: Save (every frame of this object), Revert
+  (back to how it was when opened), Done and Ignore (close its problems); buttons grey out
+  when there is nothing to do, and Done lights up after a save. **New object** in the track
+  list adds a box in this frame with its own one-frame track ID (missed detections).
+- **Problem checks**: camera review (class mismatch, missed object, box off target, box too
+  large / small, ground-like false positive) and LiDAR checks (duplicate boxes, fragmented
+  tracks, heading flips, yaw / size / position jumps, weak point support, short tracks,
+  unsupported fills, class flicker). Static objects are not judged by the camera (occlusion
+  misleads it).
 - **Object-level editing**: one track ID is one object. Class and size always apply to every
-  frame of the track; position and heading apply to the current frame, unless the object is set
-  static, which pins one map-frame pose for all frames (`set_static` / `set_motion` track ops) and
-  fills the box into every frame where the object is within 60 m with returns inside the box
-  (`POST /studio/{sid}/tracks/{tid}/static-span`, read-only preview; frames other tracks hold are
-  listed for merging instead).
-  Gizmo, three-view drag handles, keyboard nudges, fit-to-points, auto-yaw, range
-  interpolate/accept/delete, merge, detector proposals for the current frame.
-- **Issue focus**: clicking a queue item opens its object in every view and the track panel;
-  other boxes fade (`H`). A missing object gets a white editable box. ✓ on the box (`Enter`)
-  saves the object's changes in every frame (or confirms an unchanged box); the issue's
-  "Issue done" button then lights up and closes the issue, which stays in the queue marked
-  resolved. ✗ (`Ctrl+Backspace`) drops unsaved changes and undoes what was saved since the
-  object was opened. The top bar "Resolved" (`Ctrl+Enter`) resolves and moves to the next case.
+  frame of the track; position and heading apply to the current frame, unless the object is
+  static. Gizmo, three-view drag handles, keyboard nudges, fit-to-points, auto-yaw.
+- **Static objects**: a static object has one map pose and a box in every frame where it is
+  within 60 m with at least 3 returns inside (`set_static` with fill frames; frames other tracks
+  hold are listed for merging instead). Per object: *Pin and fill* in the track detail (median
+  position, most common heading); for all static objects: Automation → *Static objects*
+  (preview first, one undoable action; `POST /studio/{sid}/static/plan` is read-only).
 - **Two ports / monitors**: `studio` (:3400, view layout) and `studio-edit` (:3401, edit layout)
   serve the same app; every window on any port joins a relay in the API (`/studio/sync`,
   WebSocket), so frame, playback, open object, unsaved changes, issues and settings stay in
@@ -159,15 +168,16 @@ containers); its review and editing endpoints are `/studio/*` in
   The "Windows" menu opens the other port (on the other monitor when Chrome's window-management
   permission is granted) or more windows on this port (`?win=<name>&preset=...`). `?sync=off`
   opens a standalone window that neither follows nor moves the others (demos, screenshots).
-- **Playback**: camera frames are fetched and decoded together with the LiDAR frame and
-  prefetched ahead, so both views change together; SAM3 masks are shown only while paused.
+- **Playback**: camera frames and SAM3 mask outlines (polygons, ~10 KB per frame, drawn in the
+  browser) are fetched with the LiDAR frame and prefetched ahead, so LiDAR, camera and masks
+  change together, also during playback.
 - **Safety**: edits go to the camera-review child layer (parent layers never change); every
   action stores box-level before/after snapshots with undo/redo and refuses to overwrite
   newer edits.
 
-- **Save feedback**: unsaved new boxes show ＋, unsaved edits ✎, saved manual boxes ✓. Save / undo are
-  also in the top bar, a floating bar in the 3D view and the inspector (`Ctrl+S` saves without closing
-  issues, `Ctrl+Z`). Autosave (status bar) saves an object's changes when another object is opened.
+- **Save feedback**: unsaved new boxes show ＋, unsaved edits ✎, saved manual boxes ✓ (`Ctrl+S` saves
+  the open object, `Ctrl+Z` undoes). Autosave (status bar) saves an object's changes when another
+  object is opened in edit mode.
 - **Shared point colouring**: height / intensity / distance colouring is the same in 3D, BEV, camera overlay
   and three-view.
 - **Bilingual UI**: Chinese / English toggle at the top right (`Ctrl+L`). New UI text must be added to
@@ -208,7 +218,7 @@ It is responsible for:
 
 - Project and dataset selection
 - LiDAR 3D / bird's-eye, camera (projected boxes, SAM3 masks, LiDAR overlay) and radar views
-- The issue queue from camera review and LiDAR track checks
+- The track list with problems from camera review and LiDAR track checks; view and edit mode
 - Object-level 3D box editing (three-view editor, gizmo, keyboard), static objects, merges
 - Detection, auto-labelling and tracking job controls
 - Undoable history and synchronization of all open windows / ports

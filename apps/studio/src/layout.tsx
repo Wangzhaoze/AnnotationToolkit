@@ -1,12 +1,11 @@
 import type { ComponentType } from "react";
 import type { DockviewApi } from "dockview-react";
-import { Bot, Box, Camera, History, Info, LayoutDashboard, ListChecks, Map as MapIcon, PenTool, Radar, Route, type LucideIcon } from "lucide-react";
+import { Bot, Box, Camera, History, Info, LayoutDashboard, ListTree, Map as MapIcon, PenTool, Radar, type LucideIcon } from "lucide-react";
 import Viewport3D from "./panels/Viewport3D";
 import CameraView from "./panels/CameraView";
 import BoxEditor from "./panels/BoxEditor";
-import Inspector from "./panels/Inspector";
-import CaseQueue from "./panels/CaseQueue";
-import TrackPanel from "./panels/TrackPanel";
+import TrackList from "./panels/TrackList";
+import TrackDetail from "./panels/TrackDetail";
 import HistoryPanel from "./panels/HistoryPanel";
 import AutomationPanel from "./panels/AutomationPanel";
 import RadarView from "./panels/RadarView";
@@ -20,9 +19,8 @@ export const PANELS: Record<string, PanelDef> = {
   bev: { title: "panel.bev", icon: MapIcon, component: () => <Viewport3D initialMode="top" /> },
   camera: { title: "panel.camera", icon: Camera, component: CameraView },
   editor: { title: "panel.editor", icon: PenTool, component: BoxEditor },
-  inspector: { title: "panel.inspector", icon: Info, component: Inspector },
-  cases: { title: "panel.cases", icon: ListChecks, component: CaseQueue },
-  tracks: { title: "panel.tracks", icon: Route, component: TrackPanel },
+  tracks: { title: "panel.tracks", icon: ListTree, component: TrackList },
+  detail: { title: "panel.detail", icon: Info, component: TrackDetail },
   history: { title: "panel.history", icon: History, component: HistoryPanel },
   automation: { title: "panel.automation", icon: Bot, component: AutomationPanel },
   radar: { title: "panel.radar", icon: Radar, component: RadarView },
@@ -30,7 +28,7 @@ export const PANELS: Record<string, PanelDef> = {
 };
 
 /** Each window (``?win=``) keeps its own layout, so two monitors can show different panels. */
-export const LAYOUT_KEY = `studio.layout.v4.${WINDOW_NAME}`;
+export const LAYOUT_KEY = `studio.layout.v5.${WINDOW_NAME}`;
 export const PRESETS = ["review", "edit", "multi", "dual-view", "dual-edit"] as const;
 export type Preset = (typeof PRESETS)[number];
 export const isPreset = (p: string | null): p is Preset => !!p && (PRESETS as readonly string[]).includes(p);
@@ -48,20 +46,19 @@ export function applyPreset(api: DockviewApi, preset: Preset) {
     add(api, "bev", { referencePanel: "viewport", direction: "right" });
     add(api, "camera", { referencePanel: "viewport", direction: "below" });
     add(api, "radar", { referencePanel: "camera", direction: "right" });
-    add(api, "inspector", { direction: "right" });
-    add(api, "cases", { referencePanel: "inspector", direction: "within" });
+    add(api, "detail", { direction: "right" });
     add(api, "timeline", { direction: "below" });
-    api.getPanel("inspector")?.api.setActive();
-    api.getPanel("inspector")?.group.api.setSize({ width: 340 });
+    api.getPanel("detail")?.group.api.setSize({ width: 360 });
   } else if (preset === "edit") {
-    add(api, "viewport");
-    add(api, "editor", { referencePanel: "viewport", direction: "right" });
+    add(api, "editor");
+    add(api, "tracks", { direction: "left" });
     add(api, "camera", { referencePanel: "editor", direction: "below" });
-    add(api, "inspector", { direction: "right" });
-    add(api, "tracks", { referencePanel: "inspector", direction: "below" });
+    add(api, "viewport", { referencePanel: "camera", direction: "within" });
+    add(api, "detail", { direction: "right" });
     add(api, "timeline", { direction: "below" });
-    api.getPanel("inspector")?.group.api.setSize({ width: 340 });
-    api.getPanel("editor")?.group.api.setSize({ width: 520 });
+    api.getPanel("camera")?.api.setActive();
+    api.getPanel("tracks")?.group.api.setSize({ width: 360 });
+    api.getPanel("detail")?.group.api.setSize({ width: 380 });
   } else if (preset === "dual-view") {
     // Monitor 1: look at the scene (LiDAR, BEV, camera); edit on monitor 2.
     add(api, "viewport");
@@ -71,34 +68,31 @@ export function applyPreset(api: DockviewApi, preset: Preset) {
     add(api, "timeline", { direction: "below" });
     api.getPanel("bev")?.group.api.setSize({ width: 560 });
   } else if (preset === "dual-edit") {
-    // Monitor 2: queue, track, three-view and inspector.
+    // Monitor 2: the track list, the three-view with the camera, and the track detail.
     add(api, "editor");
-    add(api, "cases", { direction: "left" });
-    add(api, "tracks", { referencePanel: "cases", direction: "below" });
+    add(api, "tracks", { direction: "left" });
     add(api, "history", { referencePanel: "tracks", direction: "within" });
-    add(api, "inspector", { direction: "right" });
-    add(api, "automation", { referencePanel: "inspector", direction: "within" });
     add(api, "camera", { referencePanel: "editor", direction: "below" });
+    add(api, "detail", { direction: "right" });
+    add(api, "automation", { referencePanel: "detail", direction: "within" });
     add(api, "timeline", { direction: "below" });
     api.getPanel("tracks")?.api.setActive();
-    api.getPanel("inspector")?.api.setActive();
-    api.getPanel("cases")?.group.api.setSize({ width: 380 });
-    api.getPanel("inspector")?.group.api.setSize({ width: 360 });
+    api.getPanel("detail")?.api.setActive();
+    api.getPanel("tracks")?.group.api.setSize({ width: 380 });
+    api.getPanel("detail")?.group.api.setSize({ width: 400 });
   } else {
     add(api, "viewport");
     add(api, "camera", { referencePanel: "viewport", direction: "below" });
-    add(api, "cases", { direction: "left" });
-    add(api, "tracks", { referencePanel: "cases", direction: "below" });
+    add(api, "editor", { referencePanel: "camera", direction: "right" });
+    add(api, "tracks", { direction: "left" });
     add(api, "history", { referencePanel: "tracks", direction: "within" });
-    add(api, "inspector", { direction: "right" });
-    add(api, "automation", { referencePanel: "inspector", direction: "within" });
-    add(api, "editor", { referencePanel: "inspector", direction: "below" });
+    add(api, "detail", { direction: "right" });
+    add(api, "automation", { referencePanel: "detail", direction: "within" });
     add(api, "timeline", { direction: "below" });
     api.getPanel("tracks")?.api.setActive();
-    api.getPanel("inspector")?.api.setActive();
-    api.getPanel("cases")?.group.api.setSize({ width: 340 });
-    api.getPanel("inspector")?.group.api.setSize({ width: 350 });
-    api.getPanel("editor")?.group.api.setSize({ height: 340 });
+    api.getPanel("detail")?.api.setActive();
+    api.getPanel("tracks")?.group.api.setSize({ width: 360 });
+    api.getPanel("detail")?.group.api.setSize({ width: 380 });
   }
   api.getPanel("timeline")?.group.api.setSize({ height: 112 });
 }
@@ -107,8 +101,9 @@ export function openPanel(api: DockviewApi | null, id: string) {
   if (!api) return;
   const existing = api.getPanel(id);
   if (existing) return existing.api.setActive();
-  const anchor = id === "bev" || id === "radar" ? "viewport" : id === "editor" ? "inspector" : ["tracks", "history", "cases"].includes(id) ? "cases" : ["automation"].includes(id) ? "inspector" : null;
+  const anchor = id === "bev" || id === "radar" ? "viewport" : id === "editor" ? "camera" : id === "history" ? "tracks" : id === "automation" ? "detail" : null;
   const ref = anchor && api.getPanel(anchor) ? anchor : null;
-  add(api, id, ref ? { referencePanel: ref, direction: id === "bev" || id === "radar" ? "right" : id === "editor" ? "below" : "within" } : { direction: id === "timeline" ? "below" : "right" });
+  add(api, id, ref ? { referencePanel: ref, direction: id === "bev" || id === "radar" || id === "editor" ? "right" : "within" }
+    : { direction: id === "timeline" ? "below" : id === "tracks" ? "left" : "right" });
 }
 

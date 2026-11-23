@@ -4,8 +4,8 @@ import { boxToWorld, changedFields, pose, worldToBox } from "./lib/geometry";
 import { bindLanguage, both, defaultLang, tr, translate, useT, type Key, type Lang, type Vars } from "./lib/i18n";
 import { className, localize } from "./lib/labels";
 import type {
-  Box, Calibration, Case, EditOp, EditRequest, FrameIssue, HistoryItem, IssueDetail, Overview, Session, Suggestion, SuggestionOption, TimelineFrame,
-  TrackDetail, TrackSummary, Vec3,
+  Box, Calibration, Case, EditOp, EditRequest, FrameIssue, HistoryItem, Instance, IssueDetail, Overview, Session, Suggestion, SuggestionOption, TimelineFrame,
+  TrackDetail, TrackObject, TrackSummary, Vec3,
 } from "./lib/types";
 import { WINDOW_ID, firstSnapshot, peersShow, sendInvalidate, sendPatch, sendReady, startSync } from "./sync";
 
@@ -39,6 +39,8 @@ type FrameData = {
   points: Float32Array | null;
   /** Camera frame, loaded with the LiDAR so both views change together. */
   image: ImageBitmap | null;
+  /** SAM3 instances with mask outlines of this camera frame (drawn by the camera view). */
+  instances: Instance[] | null;
   loading: boolean;
   error?: string;
 };
@@ -63,7 +65,11 @@ export type TrackEdit = { class_name?: string; size?: Vec3; motion?: StaticPin |
 type Candidate = { id: string; frame: number; track: string; caseId: string; initial: Box };
 type Snapshot = { frame: number; drafts: Record<number, Record<string, BoxEdit>>; trackEdits: Record<string, TrackEdit> };
 
+export type Mode = "view" | "edit";
+
 interface State {
+  /** View mode shows the latest annotations; only edit mode changes them. */
+  mode: Mode;
   status: "loading" | "ready" | "error";
   error?: string;
   /** No dataset is loaded in the API: the project / dataset setup is shown. */
@@ -73,9 +79,10 @@ interface State {
   timeline: TimelineFrame[];
   overview: Overview | null;
   poses: Float32Array | null;
+  /** Camera-seen objects without a box (missed detections). */
   cases: Case[];
-  caseFilter: { status: "pending" | "done" | "all"; source: "all" | "camera" | "lidar"; classes: string[]; search: string };
-  caseCursor: number;
+  /** Every track with motion and open / resolved problems (the track list). */
+  objects: TrackObject[];
   tracks: TrackSummary[];
   frame: number;
   playing: boolean;
@@ -149,7 +156,9 @@ let refreshTimer: number | undefined;
 let loadToken = 0;
 
 export const useStudio = create<State>(() => ({
+  mode: "view",
   status: "loading",
+  objects: [],
   needsProject: false,
   sid: null,
   session: null,
@@ -157,14 +166,12 @@ export const useStudio = create<State>(() => ({
   overview: null,
   poses: null,
   cases: [],
-  caseFilter: { status: "pending", source: "all", classes: [], search: "" },
-  caseCursor: 0,
   tracks: [],
   frame: 0,
   playing: false,
   playOwner: null,
   speed: 1,
-  data: { frame: -1, boxes: [], layer: null, issues: [], calibration: null, points: null, image: null, loading: true },
+  data: { frame: -1, boxes: [], layer: null, issues: [], calibration: null, points: null, image: null, instances: null, loading: true },
   drafts: {},
   trackEdits: {},
   candidate: null,
@@ -206,8 +213,8 @@ export function useI18n() {
 // Everything a user can see or change is mirrored to the other Studio windows; frame
 // data, toasts and the peer list stay per window.
 const SHARED = [
-  "frame", "playing", "playOwner", "speed", "selectedId", "selectedTrack", "activeCase", "activeIssue", "caseCursor", "suggestion", "suggestionLoading",
-  "preview", "previewOption", "drafts", "trackEdits", "candidate", "undoStack", "redoStack", "editSession", "doneReady", "caseFilter", "view", "focusTick", "gizmo",
+  "mode", "objects", "frame", "playing", "playOwner", "speed", "selectedId", "selectedTrack", "activeCase", "activeIssue", "suggestion", "suggestionLoading",
+  "preview", "previewOption", "drafts", "trackEdits", "candidate", "undoStack", "redoStack", "editSession", "doneReady", "view", "focusTick", "gizmo",
   "cases", "overview", "history", "tracks", "trackDetail", "proposals", "busy",
 ] as const satisfies readonly (keyof State)[];
 
@@ -380,31 +387,38 @@ function scheduleRefresh() {
 }
 
 export async function refreshAggregates() {
-  const { sid, caseFilter } = get();
+  const { sid } = get();
   if (!sid) return;
-  const [overview, cases, history, tracks] = await Promise.all([
-    api.overview(sid), api.cases(sid, caseFilter.status, caseFilter.source), api.history(sid), api.tracks(sid),
-  ]);
-  set({ overview, cases: keepResolved(cases.items), history, tracks });
+  const [overview, objects, history] = await Promise.all([api.overview(sid), api.objects(sid), api.history(sid)]);
+  set({ overview, objects: objects.tracks, tracks: objects.tracks, cases: objects.missing, history });
   const t = get().selectedTrack;
   if (t) void loadTrack(t);
 }
 
+/** Reload the track list (motion, problems) after decisions. */
 export async function reloadCases() {
-  const { sid, caseFilter } = get();
+  const { sid } = get();
   if (!sid) return;
-  const cases = await api.cases(sid, caseFilter.status, caseFilter.source);
+  const objects = await api.objects(sid);
   const active = get().activeCase;
-  const fresh = active ? cases.items.find((c) => c.id === active.id) : undefined;
-  set({ cases: keepResolved(cases.items), ...(fresh ? { activeCase: fresh } : {}) });
+  const fresh = active ? objects.missing.find((c) => c.id === active.id) : undefined;
+  set({ objects: objects.tracks, tracks: objects.tracks, cases: objects.missing, ...(fresh ? { activeCase: fresh } : {}) });
 }
 
-/** The case just resolved stays in the list, marked done, until another case is opened. */
-function keepResolved(items: Case[]) {
-  const a = get().activeCase;
-  if (!a || a.status !== "done" || items.some((c) => c.id === a.id)) return items;
-  const at = Math.min(get().caseCursor, items.length);
-  return [...items.slice(0, at), a, ...items.slice(at)];
+// ------------------------------------------------------------------- modes
+let gateToast = 0;
+/** Annotations change only in edit mode; elsewhere the change is refused with a hint. */
+export function canEdit(quiet = false) {
+  if (get().mode === "edit") return true;
+  if (!quiet && Date.now() - gateToast > 2500) {
+    gateToast = Date.now();
+    toast(tr("toast.viewMode"));
+  }
+  return false;
+}
+
+export function setMode(mode: Mode) {
+  set({ mode });
 }
 
 // ---------------------------------------------------------------- bootstrap
@@ -448,7 +462,22 @@ function cameraRequest(sid: string, i: number): Promise<ImageBitmap | null> {
   return cached(key, () => api.cameraImage(sid, i).catch(() => null));
 }
 
-/** A camera view opened: from now on frames wait for their camera image as well. */
+const maskFrames: string[] = [];
+const MASK_LIMIT = 80;
+
+/** SAM3 instances with mask outlines; small (~10 KB), so they come with every frame. */
+function maskRequest(sid: string, i: number): Promise<Instance[] | null> {
+  const s = get();
+  if (!cameraViews || !s.view.masks || !s.session?.review) return Promise.resolve(null);
+  const key = `inst:${i}`;
+  if (!cache.has(key)) {
+    maskFrames.push(key);
+    while (maskFrames.length > MASK_LIMIT) cache.delete(maskFrames.shift()!);
+  }
+  return cached(key, () => api.instances(sid, i).then((r) => r.instances).catch(() => null));
+}
+
+/** A camera view opened: from now on frames wait for their camera image (and masks) as well. */
 export function registerCamera() {
   cameraViews += 1;
   ensureCameraImage();
@@ -457,14 +486,21 @@ export function registerCamera() {
   };
 }
 
-/** Fetch the shown frame's camera image if it was loaded before any camera view was open. */
+/** Fetch the shown frame's camera image / masks if the frame was loaded before they were wanted. */
 export function ensureCameraImage() {
   const s = get();
   const f = s.data.frame;
-  if (!s.sid || f < 0 || s.data.loading || s.data.image || !cameraViews) return;
-  void cameraRequest(s.sid, f).then((image) => {
-    if (image && get().data.frame === f && !get().data.image) set((st) => ({ data: { ...st.data, image } }));
-  });
+  if (!s.sid || f < 0 || s.data.loading || !cameraViews) return;
+  if (!s.data.image) {
+    void cameraRequest(s.sid, f).then((image) => {
+      if (image && get().data.frame === f && !get().data.image) set((st) => ({ data: { ...st.data, image } }));
+    });
+  }
+  if (!s.data.instances && s.view.masks) {
+    void maskRequest(s.sid, f).then((instances) => {
+      if (instances && get().data.frame === f && !get().data.instances) set((st) => ({ data: { ...st.data, instances } }));
+    });
+  }
 }
 
 /** Another sequence: frame caches and everything tied to the old one go. */
@@ -472,10 +508,11 @@ function resetSequence() {
   cache.clear();
   lidarKeys.length = 0;
   cameraFrames.length = 0;
+  maskFrames.length = 0;
   set({
     drafts: {}, trackEdits: {}, candidate: null, undoStack: [], redoStack: [], editSession: null, doneReady: null, selectedId: null, selectedTrack: null,
     activeCase: null, activeIssue: null, suggestion: null, preview: null, previewOption: null, proposals: {}, trackDetail: null, cases: [], tracks: [], history: [],
-    overview: null, data: { frame: -1, boxes: [], layer: null, issues: [], calibration: null, points: null, image: null, loading: true },
+    objects: [], overview: null, data: { frame: -1, boxes: [], layer: null, issues: [], calibration: null, points: null, image: null, instances: null, loading: true },
   });
 }
 
@@ -503,6 +540,7 @@ function frameRequests(sid: string, i: number) {
     cached(`cal:${i}`, () => api.calibration(sid, i).catch(() => null)),
     cached(`lidar:${i}`, () => api.lidar(sid, i).catch(() => null)),
     cameraRequest(sid, i),
+    maskRequest(sid, i),
   ]);
 }
 
@@ -521,9 +559,12 @@ async function loadFrame(i: number) {
   const token = ++loadToken;
   set((s) => ({ data: { ...s.data, loading: true } }));
   try {
-    const [boxes, issues, calibration, points, image] = await frameRequests(sid, i);
+    const [boxes, issues, calibration, points, image, instances] = await frameRequests(sid, i);
     if (token !== loadToken) return;
-    const data = { frame: i, boxes: boxes.boxes, layer: boxes.layer, issues: issues.issues, calibration: calibration as Calibration | null, points: points as Float32Array | null, image, loading: false };
+    const data = {
+      frame: i, boxes: boxes.boxes, layer: boxes.layer, issues: issues.issues, calibration: calibration as Calibration | null, points: points as Float32Array | null,
+      image, instances, loading: false,
+    };
     // The open track stays selected from frame to frame (including boxes a static object is filled into).
     const s = get();
     const list = currentBoxes({ ...s, data });
@@ -608,7 +649,7 @@ function leaveTrack(tid: string) {
     if (!e?.box || (sameBox(e.box, c.initial) && !s.trackEdits[tid])) set(withoutEntry(get(), c.frame, c.id));
     set({ candidate: null });
   }
-  if (get().view.autoSave && hasPending(get(), tid)) void saveDrafts({ track: tid });
+  if (get().mode === "edit" && get().view.autoSave && hasPending(get(), tid)) void saveDrafts({ track: tid });
 }
 
 /** Open a track (one object): every view, the track panel and ✓ / ✗ follow it. */
@@ -629,7 +670,7 @@ export function select(id: string | null, opts: { focus?: boolean } = {}) {
 /** Open a track at a frame (track list, command palette). */
 export async function openTrack(tid: string, frame: number) {
   focusTrack(tid);
-  set({ selectedId: null });
+  set({ selectedId: null, activeCase: null, activeIssue: null, preview: null, previewOption: null, doneReady: null });
   setFrame(frame);
   await waitForFrame(frame);
   if (get().selectedTrack !== tid || get().data.frame !== frame) return;
@@ -656,6 +697,7 @@ export function focusSelection() {
 // -------------------------------------------------------------------- drafts
 /** Snapshot the unsaved state so the next change can be undone locally. */
 export function beginEdit() {
+  if (!canEdit(true)) return;
   const s = get();
   set({ undoStack: [...s.undoStack.slice(-199), { frame: s.data.frame, drafts: s.drafts, trackEdits: s.trackEdits }] });
 }
@@ -677,6 +719,7 @@ const POSE_FIELDS = ["center", "yaw", "pitch", "roll"] as const;
  * in which case its one map pose moves and every frame follows.
  */
 export function updateBox(id: string, patch: Partial<Box> | ((b: Box) => Partial<Box>)) {
+  if (!canEdit()) return;
   const s = get();
   const f = s.data.frame;
   const cur = currentBoxes(s).find((b) => b.id === id);
@@ -754,6 +797,7 @@ export function editBox(id: string, patch: Partial<Box> | ((b: Box) => Partial<B
 
 /** Change class / size / motion of a whole track (``patchTrack`` skips the undo snapshot, for scrubbing). */
 export function patchTrack(tid: string, patch: Partial<TrackEdit>) {
+  if (!canEdit()) return;
   const s = get();
   set({ trackEdits: { ...s.trackEdits, [tid]: { ...s.trackEdits[tid], ...patch } } });
 }
@@ -767,6 +811,7 @@ export function setTrackEdit(tid: string, patch: Partial<TrackEdit>) {
 
 /** Pin a track to the map pose it has in the shown frame (or the nearest frame), or let it move again. */
 export function setStatic(tid: string, on: boolean) {
+  if (!canEdit()) return;
   const s = get();
   if (!on) return setTrackEdit(tid, { motion: { static: false } });
   if (!s.poses) return toast(tr("toast.noPoses"), "error");
@@ -797,6 +842,7 @@ export function unifySize(tid: string) {
 }
 
 export function addBox(box: Box) {
+  if (!canEdit()) return;
   beginEdit();
   const s = get();
   const f = s.data.frame;
@@ -826,6 +872,7 @@ function removeBox(id: string) {
 }
 
 export function deleteBox(id: string) {
+  if (!canEdit()) return;
   beginEdit();
   removeBox(id);
 }
@@ -855,70 +902,13 @@ function withoutTrack(s: State, tid: string) {
 
 const uid = (n = 8) => Math.random().toString(36).slice(2, 2 + n);
 
-// ---------------------------------------------------------------- suggestions
-/** A suggestion that only touches the shown frame goes into the unsaved edit; others are applied on the server. */
-export function isDraftable(option: SuggestionOption, frame = get().frame) {
-  const r = option.request;
-  return option.scope === "frame" && !r.track_ops?.length && !r.interpolate?.length && (r.changes ?? []).length > 0 && (r.changes ?? []).every((c) => c.frame_index === frame);
-}
-
+// ---------------------------------------------------------------- new boxes
 function manualBox(partial: Partial<Box>, fallback: { class_name: string; track_id?: string | null }): Box {
   return {
     ...partial,
     id: partial.id ?? `studio-${uid(10)}`, class_name: partial.class_name ?? fallback.class_name, track_id: partial.track_id ?? fallback.track_id ?? `MAN-${uid(8)}`,
     score: partial.score ?? 1, source_model: "manual", source_stage: "manual", roll: partial.roll ?? 0, pitch: partial.pitch ?? 0, yaw: partial.yaw ?? 0,
   } as Box;
-}
-
-/** Put a single-frame suggestion into the white box being edited. */
-function applyToDraft(option: SuggestionOption) {
-  const f = get().data.frame;
-  beginEdit();
-  let focus: string | null = null;
-  for (const change of (option.request.changes ?? []).filter((c) => c.frame_index === f)) {
-    for (const op of change.ops) {
-      if (op.op === "update" && op.id) {
-        updateBox(op.id, op.set ?? {});
-        focus = op.id;
-      } else if (op.op === "delete" && op.id) removeBox(op.id);
-      else if (op.op === "add" && op.box) {
-        const box = manualBox(op.box, { class_name: op.box.class_name ?? "car" });
-        const s = get();
-        set({ drafts: { ...s.drafts, [f]: { ...(s.drafts[f] ?? {}), [box.id]: { base: null, box } } } });
-        focus = box.id;
-      }
-    }
-  }
-  set({ preview: null, previewOption: null });
-  if (focus) select(focus);
-  toast(tr("toast.suggestionApplied"), "ok");
-}
-
-/** Issues / LiDAR cases a server-side suggestion answers: the whole case for track fixes. */
-function resolvesFor(option: SuggestionOption) {
-  const s = get();
-  const touched = new Set((option.request.changes ?? []).flatMap((c) => c.ops.map((o) => o.id)).filter(Boolean));
-  const frameIds = s.data.issues
-    .filter((i) => i.source === "camera" && i.status === "pending" && i.category === "problem" && i.annotation_id && touched.has(i.annotation_id))
-    .map((i) => i.id);
-  const active = s.activeIssue;
-  if (active?.id && !active.id.startsWith("lidar:") && active.frame_index === s.frame && !frameIds.includes(active.id)) frameIds.push(active.id);
-  const c = s.activeCase;
-  const issueIds = option.scope === "track" && c?.source === "camera" ? [...new Set([...frameIds, ...(c.pending_ids ?? [])])] : frameIds;
-  const caseIds = c?.source === "lidar" ? [c.id] : active?.id?.startsWith("lidar:") ? [active.id] : [];
-  return { issueIds, caseIds };
-}
-
-export function takeOption(option: SuggestionOption) {
-  if (isDraftable(option)) {
-    applyToDraft(option);
-    return Promise.resolve(null);
-  }
-  const { issueIds, caseIds } = resolvesFor(option);
-  return apply({ ...option.request, issue_ids: [...(option.request.issue_ids ?? []), ...issueIds], case_ids: caseIds, decision: "resolved" }).then((r) => {
-    if (r) set({ preview: null, previewOption: null, suggestion: null });
-    return r;
-  });
 }
 
 // --------------------------------------------------------------------- saving
@@ -1015,7 +1005,7 @@ function describe(s: State, built: Built, confirm: boolean) {
  */
 export async function saveDrafts(opts: { track?: string; resolve?: { issue_ids: string[]; case_ids: string[] } | null; quiet?: boolean } = {}) {
   const s = get();
-  if (!s.sid) return null;
+  if (!s.sid || !canEdit()) return null;
   const built = buildRequest(s, opts.track);
   // Only what was sent is cleared: edits made while the request runs stay unsaved.
   const clearSent = () => {
@@ -1069,7 +1059,7 @@ function touchedTracks(s: State, request: EditRequest) {
 /** Apply a server-side request (track operations, multi-frame suggestions, decisions). */
 export async function apply(request: EditRequest, quiet = false) {
   const s = get();
-  if (!s.sid) return null;
+  if (!s.sid || !canEdit()) return null;
   const tracks = touchedTracks(s, request);
   // Unsaved changes of the same objects go first so revisions stay valid.
   for (const tid of tracks) if (hasPending(get(), tid)) await saveDrafts({ track: tid, quiet: true });
@@ -1101,80 +1091,98 @@ export async function decide(issueIds: string[], decision: "accepted" | "ignored
   return apply(withLabel(labelKey, vars, { kind: decision === "ignored" ? "ignore" : decision === "accepted" ? "accept" : "resolve", decision, issue_ids: issueIds, case_ids: caseIds }), quiet);
 }
 
-// ------------------------------------------------------------ ✓ and ✗ on a box
-/** The open case of a track, if any (its issues close when the object is confirmed). */
-function caseOf(s: State, tid: string | null) {
+// ------------------------------------------------------ track detail actions
+/** The object behind the open track: its track-list entry, or the camera-seen object its new box answers. */
+export function objectOf(s: State, tid = s.selectedTrack) {
+  const object = tid ? s.objects.find((x) => x.track_id === tid) ?? null : null;
   const c = s.activeCase;
-  if (!c || !tid || c.status !== "pending") return null;
-  if (c.track_id === tid || (s.candidate?.caseId === c.id && s.candidate.track === tid)) return c;
-  return null;
+  const missing = !object && c && c.kind === "missing" && (!tid || s.candidate?.track === tid || s.candidate === null) ? c : null;
+  return { object, missing };
 }
 
-/** What ✓, ✗ and "issue done" can do for the open object. */
+/** What Save / Revert / Done / Ignore can do for the open object (buttons grey out otherwise). */
 export function trackActionState(s: State) {
   const tid = s.selectedTrack;
-  const box = selectedBox(s);
   const pending = hasPending(s, tid);
   const saved = tid && s.editSession?.track === tid ? s.editSession.actions.length : 0;
-  const c = caseOf(s, tid);
-  const doneCase = s.activeCase && s.activeCase.status === "done" && s.activeCase.track_id === tid ? s.activeCase : null;
+  const { object, missing } = objectOf(s, tid);
+  const open = object ? object.status === "open" : missing ? missing.status === "pending" : false;
+  const edit = s.mode === "edit" && !s.busy;
   return {
-    tid, box, pending, saved, openCase: c, doneCase, caseReady: !!c && s.doneReady === c.id,
-    canConfirm: !!tid && (pending || !!box), canRevert: pending || saved > 0,
+    tid, pending, saved, object, missing, open, edit, doneReady: !!tid && s.doneReady === tid,
+    canSave: edit && pending, canRevert: edit && (pending || saved > 0), canDecide: edit && open,
   };
 }
 
-/**
- * ✓ on the open object: save its changes in every frame. Without changes the box is
- * confirmed as correct (accepted). Its open issue stays open; the "issue done" button
- * lights up so one more click closes it.
- */
-export async function confirmTrack() {
+/** Save the open object's changes (every frame). Done lights up when it still has open problems. */
+export async function saveTrack() {
   const s = get();
   const tid = s.selectedTrack;
-  const box = selectedBox(s);
-  if (!tid && !box) return null;
-  const c = caseOf(s, tid);
-  const id = tid ?? box!.id;
-  let result = null;
-  if (tid && hasPending(s, tid)) result = await saveDrafts({ track: tid, quiet: true });
-  else if (box) {
-    result = await apply(withLabel("label.confirmed", { id }, {
-      kind: "accept", decision: "accepted", changes: [{ frame_index: s.data.frame, ops: [{ op: "accept", id: box.id, rev: box._rev }] }],
-    }), true);
-  }
-  if (result) {
-    const actionId = result.action_id;
-    set({ doneReady: c ? c.id : null });
-    toast(tr(c ? "toast.confirmedCase" : "toast.confirmed", { id }), "ok", { label: tr("toast.undoBtn"), run: () => void undoAction(actionId) });
-  }
-  return result;
+  if (!tid || !hasPending(s, tid)) return null;
+  const r = await saveDrafts({ track: tid });
+  if (r && trackActionState(get()).open) set({ doneReady: tid });
+  return r;
 }
 
-/** Close the open case as resolved (the highlighted "issue done" button); it stays in the queue marked done. */
-export async function resolveCase() {
-  const c = get().activeCase;
-  if (!c || c.status === "done") return null;
-  const issues = c.source === "camera" ? c.pending_ids ?? [] : [];
-  const cases = c.source === "lidar" ? [c.id] : [];
-  const done: Case = { ...c, status: "done", pending: 0 };
-  if (!issues.length && !cases.length) {
-    set({ activeCase: done, doneReady: null, cases: get().cases.map((x) => (x.id === c.id ? done : x)) });
-    return null;
-  }
-  const r = await decide(issues, "resolved", "label.resolve", { id: c.track_id ?? c.group_id ?? c.id }, true, cases);
+/** Done / Ignore: close the open object's problems (unsaved changes are saved first). */
+export async function decideObject(decision: "resolved" | "ignored") {
+  const s = get();
+  const tid = s.selectedTrack;
+  if (!canEdit()) return null;
+  if (tid && hasPending(s, tid) && !(await saveDrafts({ track: tid, quiet: true }))) return null;
+  const { object, missing } = objectOf(get(), tid);
+  const issueIds = object ? object.pending_ids : missing?.pending_ids ?? [];
+  const caseIds = object ? object.case_ids : [];
+  if (!issueIds.length && !caseIds.length) return null;
+  const id = object?.track_id ?? missing?.group_id ?? tid ?? "";
+  const r = await decide(issueIds, decision, decision === "ignored" ? "label.ignore" : "label.resolve", { id }, true, caseIds);
   if (r) {
-    set({ activeCase: done, doneReady: null, cases: get().cases.map((x) => (x.id === c.id ? done : x)) });
-    toast(tr("toast.caseResolved", { id: c.track_id ?? c.group_id ?? c.id }), "ok", { label: tr("toast.undoBtn"), run: () => void undoAction(r.action_id) });
+    const st = get();
+    set({
+      doneReady: null,
+      objects: st.objects.map((o) => (o === object ? { ...o, status: "resolved", open: {}, pending_ids: [], case_ids: [], resolved: o.resolved + 1 } : o)),
+      ...(missing ? { activeCase: { ...missing, status: "done", pending: 0 }, cases: st.cases.map((c) => (c.id === missing.id ? { ...c, status: "done", pending: 0 } : c)) } : {}),
+    });
+    toast(tr(decision === "ignored" ? "toast.ignored" : "toast.caseResolved", { id }), "ok", { label: tr("toast.undoBtn"), run: () => void undoAction(r.action_id) });
   }
   return r;
+}
+
+/** One map pose for a static object (median position, common heading) and fill it into the frames it is seen in. */
+export async function pinTrack(tid: string) {
+  const s = get();
+  if (!s.sid || !canEdit()) return;
+  try {
+    const pin = await api.pin(s.sid, tid);
+    setTrackEdit(tid, { motion: { static: true, w: pin.w, q: pin.q, size: pin.size, class_name: pin.class_name } });
+  } catch (e) {
+    toast(tr("toast.opFailed", { msg: (e as Error).message }), "error");
+  }
+}
+
+/** After the static batch wrote many frames: reload everything here and in the other windows. */
+export async function afterStaticPin(result: { action_id: string; frames: number[] }) {
+  afterWrite(null);
+  await reloadFrame(result.frames);
+  await refreshAggregates();
+  toast(tr("toast.staticPinned", { n: result.frames.length }), "ok", { label: tr("toast.undoBtn"), run: () => void undoAction(result.action_id) });
+}
+
+/** A new object in this frame with its own one-frame track ID (for missed detections). */
+export function addNewObject() {
+  if (!canEdit()) return;
+  const s = get();
+  const c = s.activeCase?.kind === "missing" ? s.activeCase : null;
+  const box = manualBox({ center: { x: 10, y: 0, z: -1 }, size: { x: 4.4, y: 1.85, z: 1.6 }, yaw: 0 }, { class_name: c?.class_name ?? "car" });
+  addBox(box);
+  set({ focusTick: get().focusTick + 1 });
 }
 
 /** ✗ on the open object: drop its unsaved changes and undo what was saved since it was opened. */
 export async function revertTrack() {
   const s = get();
   const tid = s.selectedTrack;
-  if (!tid || !s.sid) return;
+  if (!tid || !s.sid || !canEdit()) return;
   const actions = s.editSession?.track === tid ? s.editSession.actions : [];
   const local = hasPending(s, tid);
   if (!local && !actions.length) {
@@ -1217,7 +1225,7 @@ export async function revertTrack() {
 // ------------------------------------------------------------------ history
 export async function undoAction(id?: string) {
   const s = get();
-  if (!s.sid) return;
+  if (!s.sid || !canEdit()) return;
   if (!id && undoLocal()) {
     toast(tr("toast.localUndo"));
     return;
@@ -1248,6 +1256,7 @@ export async function undoAction(id?: string) {
 }
 
 export async function redoAction(id?: string) {
+  if (!canEdit()) return;
   const s = get();
   const target = id ?? s.redoStack[s.redoStack.length - 1];
   if (!s.sid || !target) {
@@ -1269,12 +1278,6 @@ export async function redoAction(id?: string) {
 export const historyLabel = (h: HistoryItem, lang: Lang) => (h.labels ? localize(h.labels, lang) : h.label);
 
 // --------------------------------------------------------------------- cases
-export function visibleCases(s: State = get()) {
-  const { classes, search } = s.caseFilter;
-  const q = search.trim().toLowerCase();
-  return s.cases.filter((c) => (!classes.length || classes.includes(c.class_name)) && (!q || `${c.track_id ?? ""} ${c.group_id ?? ""} ${c.class_name} ${Object.keys(c.types).join(" ")}`.toLowerCase().includes(q)));
-}
-
 /** The box a missing-object case starts from: the suggested box of that frame, else the camera candidate. */
 function candidateBox(suggestion: Suggestion | null, issue: IssueDetail, c: Case, frame: number): Box | null {
   const options = [...(suggestion?.options ?? [])].sort((a, b) => Number(b.kind === "add") - Number(a.kind === "add"));
@@ -1298,9 +1301,8 @@ export async function openCase(c: Case, issueId?: string) {
   const s = get();
   if (!s.sid) return;
   const target = issueId ?? c.keyframe.issue_id ?? c.id;
-  const at = visibleCases(s).findIndex((x) => x.id === c.id);
   focusTrack(c.track_id ?? null);
-  set({ activeCase: c, caseCursor: Math.max(0, at), activeIssue: null, suggestion: null, suggestionLoading: false, preview: null, previewOption: null, selectedId: null, doneReady: null });
+  set({ activeCase: c, activeIssue: null, suggestion: null, suggestionLoading: false, preview: null, previewOption: null, selectedId: null, doneReady: null });
   setFrame(c.keyframe.frame_index);
   const current = () => get().activeCase?.id === c.id;
   try {
@@ -1326,6 +1328,11 @@ export async function openCase(c: Case, issueId?: string) {
       focusSelection();
       return;
     }
+    // View mode only shows where the object is; edit mode makes it a box to adjust and save.
+    if (get().mode !== "edit") {
+      set({ preview: initial, focusTick: get().focusTick + 1 });
+      return;
+    }
     const st = get();
     const f = st.data.frame;
     set({
@@ -1336,21 +1343,6 @@ export async function openCase(c: Case, issueId?: string) {
   } catch (e) {
     set({ suggestionLoading: false });
     toast(tr("toast.caseFailed", { msg: (e as Error).message }), "error");
-  }
-}
-
-/** Fetch fix suggestions for an issue on request (they are optional). */
-export async function loadSuggestion(issueId: string) {
-  const s = get();
-  if (!s.sid) return;
-  set({ suggestionLoading: true, suggestion: null });
-  try {
-    const [issue, suggestion] = await Promise.all([api.issue(s.sid, issueId), api.suggestion(s.sid, issueId)]);
-    set({ activeIssue: { ...issue, id: issueId }, suggestion, preview: null, previewOption: null });
-  } catch (e) {
-    toast(tr("toast.suggestFailed", { msg: (e as Error).message }), "error");
-  } finally {
-    set({ suggestionLoading: false });
   }
 }
 
@@ -1367,33 +1359,29 @@ function waitForFrame(frame: number) {
   });
 }
 
-export function nextCase(direction: 1 | -1) {
-  const s = get();
-  const list = visibleCases(s);
-  if (!list.length) return;
-  const at = s.activeCase ? list.findIndex((c) => c.id === s.activeCase!.id) : -1;
-  // A case closed while open drops out of the pending list: continue from its place.
-  const from = at >= 0 ? at : s.activeCase ? s.caseCursor - (direction > 0 ? 1 : 0) : -1;
-  void openCase(list[(((from + direction) % list.length) + list.length) % list.length]);
+/** Open a track from the list: at its main problem if it has one, else where it is in view. */
+export function openObject(o: TrackObject) {
+  const f = get().frame;
+  const frame = o.status === "open" ? o.focus : f >= o.first && f <= o.last ? f : o.first;
+  void openTrack(o.track_id, frame);
 }
 
-/** Resolve the open case with a decision and move to the next one. */
-export async function closeCase(decision: "accepted" | "ignored" | "resolved") {
+/** Next / previous object with open problems (missed objects first, then by priority). */
+export function nextProblem(direction: 1 | -1) {
   const s = get();
-  const c = s.activeCase;
-  if (!c) return;
-  const ids = c.source === "camera" ? c.pending_ids ?? [] : [];
-  const caseIds = c.source === "lidar" ? [c.id] : [];
-  const key: Key = decision === "accepted" ? "label.accept" : decision === "ignored" ? "label.ignore" : "label.resolve";
-  const r = await decide(ids, decision, key, { id: c.track_id ?? c.group_id ?? c.id }, false, caseIds);
-  if (r) {
-    set({ doneReady: null });
-    await reloadCases();
-    nextCase(1);
-  }
+  const list: ({ kind: "missing"; c: Case } | { kind: "track"; o: TrackObject })[] = [
+    ...s.cases.filter((c) => c.status === "pending").map((c) => ({ kind: "missing" as const, c, p: c.priority })),
+    ...s.objects.filter((o) => o.status === "open").map((o) => ({ kind: "track" as const, o, p: o.priority })),
+  ].sort((a, b) => b.p - a.p);
+  if (!list.length) return;
+  const at = list.findIndex((x) => (x.kind === "missing" ? s.activeCase?.id === x.c.id : x.o.track_id === s.selectedTrack));
+  const next = list[(((at + direction) % list.length) + list.length) % list.length];
+  if (next.kind === "missing") void openCase(next.c);
+  else openObject(next.o);
 }
 
 export function adoptProposal(box: Box) {
+  if (!canEdit()) return;
   const { proposal_model, _rev, id, ...rest } = box;
   addBox({ ...rest, id: `studio-${uid(8)}`, track_id: `MAN-${uid(6)}`, source_model: "manual", source_stage: "manual" } as Box);
   const s = get();

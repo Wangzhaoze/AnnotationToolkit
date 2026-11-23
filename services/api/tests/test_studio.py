@@ -200,11 +200,65 @@ class StudioEditsTest(unittest.TestCase):
         tracks = {t['track_id']: t for t in self.studio.tracks(self.sid)}
         self.assertEqual(tracks['T1']['count'], FRAMES); self.assertEqual(tracks['T2']['count'], 2)
         cases = self.studio.cases(self.sid)['items']
-        self.assertEqual({c['id'] for c in cases}, {'cam:T1', 'lidar:short_track:T2:0'})
+        # T2, a pedestrian, moves 2 m per frame on the map in this fixture: also a position jump.
+        self.assertEqual({c['id'] for c in cases}, {'cam:T1', 'lidar:short_track:T2:0', 'lidar:position_jump:T2:1'})
         self.assertEqual(next(c for c in cases if c['id'] == 'cam:T1')['keyframe']['frame_index'], 2)
         r = self.studio.edit(self.sid, dict(kind='ignore', case_ids=['lidar:short_track:T2:0']))
         self.assertNotIn('lidar:short_track:T2:0', {c['id'] for c in self.studio.cases(self.sid)['items']})
         self.studio.undo(self.sid, r['action_id']); self.assertIn('lidar:short_track:T2:0', {c['id'] for c in self.studio.cases(self.sid)['items']})
+
+    def add_static(self, tid, frames, world_x=40., cls='car'):
+        """A parked object: same map position (x=world_x) in every given frame; the ego moves 2 m per frame."""
+        changes = [dict(frame_index=f, ops=[dict(op='add', box=dict(id=f'{tid}-{f}', track_id=tid, class_name=cls, center=dict(x=world_x - 2 * f, y=5., z=0.),
+                                                                     size=dict(x=4., y=2., z=1.6), yaw=0.))]) for f in frames]
+        return self.studio.edit(self.sid, dict(kind='add_track', changes=changes))
+
+    def test_motion_comes_from_map_positions_unless_set(self):
+        self.add_static('S1', [0, 1, 2, 3])
+        tracks = {t['track_id']: t for t in self.studio.tracks(self.sid)}
+        self.assertEqual((tracks['S1']['motion'], tracks['S1']['motion_source']), ('static', 'auto'))
+        self.assertEqual(tracks['T1']['motion'], 'moving')  # 3 m per frame on the map
+        self.assertEqual(tracks['T2']['motion'], 'uncertain')  # two boxes only
+        self.studio.edit(self.sid, dict(track_ops=[dict(op='set_motion', track_id='S1', motion='dynamic')]))
+        s1 = next(t for t in self.studio.tracks(self.sid) if t['track_id'] == 'S1')
+        self.assertEqual((s1['motion'], s1['motion_source']), ('moving', 'manual'))
+
+    def test_static_objects_get_no_camera_problems(self):
+        self.assertIn('cam:T1', {c['id'] for c in self.studio.cases(self.sid)['items']})
+        self.assertTrue(any(i['source'] == 'camera' for i in self.studio.frame_issues(self.sid, 2)['issues']))
+        w = xyz(self.frame(2)['T1-2']['world_center']).tolist()
+        self.studio.edit(self.sid, dict(track_ops=[dict(op='set_static', track_id='T1', w=w, q=[0., 0., 0., 1.])]))
+        self.assertNotIn('cam:T1', {c['id'] for c in self.studio.cases(self.sid)['items']})
+        self.assertFalse(any(i['source'] == 'camera' for i in self.studio.frame_issues(self.sid, 2)['issues']))
+        self.assertFalse(self.studio.track(self.sid, 'T1')['camera_checks'])
+
+    def test_duplicates_and_objects_list(self):
+        # D1 boxes T1's object again in frames 0-2.
+        changes = [dict(frame_index=f, ops=[dict(op='add', box=dict(id=f'D1-{f}', track_id='D1', class_name='car', center=dict(x=12. + f + .2, y=.1, z=0.),
+                                                                     size=dict(x=4., y=2., z=1.6), yaw=0.))]) for f in range(3)]
+        self.studio.edit(self.sid, dict(changes=changes))
+        dup = next(c for c in self.studio.cases(self.sid, 'all', 'lidar')['items'] if c['rule'] == 'duplicate')
+        self.assertEqual((dup['track_id'], dup['merge_into'], dup['frames']), ('D1', 'T1', [0, 1, 2]))
+        objects = self.studio.objects(self.sid)
+        by_id = {o['track_id']: o for o in objects['tracks']}
+        self.assertEqual(by_id['T1']['open'], {'undersized_box': 1}); self.assertEqual(by_id['T1']['status'], 'open')
+        self.assertIn('duplicate', by_id['D1']['open']); self.assertEqual(objects['missing'], [])
+
+    def test_static_plan_pins_and_fills_where_seen(self):
+        self.add_static('S1', [0, 1, 2])
+        # Returns at the parked object's place in frames 3 and 4 only.
+        self.studio._points = lambda sid, f: np.array([[40. - 2 * f, 5., 0.]] * 5 if f in (3, 4) else [[0., 0., 0.]])
+        pin = self.studio.pin(self.sid, 'S1')
+        np.testing.assert_allclose(pin['w'][:2], [40., 5.], atol=1e-6); self.assertEqual(pin['class_name'], 'car')
+        plan = self.studio.static_plan(self.sid)
+        s1 = next(t for t in plan['per_track'] if t['track_id'] == 'S1')
+        self.assertEqual(s1['fill'], [3, 4]); self.assertEqual(plan['tracks'], 1)
+        r = self.studio.static_apply(self.sid)
+        self.assertEqual(r['frames'], [0, 1, 2, 3, 4])
+        b = self.frame(4)['S1-studio-000004']
+        self.assertAlmostEqual(b['center']['x'], 32.); self.assertEqual(b['motion_state'], 'static')
+        self.assertEqual(next(t for t in self.studio.tracks(self.sid) if t['track_id'] == 'S1')['motion_source'], 'manual')
+        self.studio.undo(self.sid, r['action_id']); self.assertNotIn('S1-studio-000004', self.frame(4))
 
     def test_index_sees_edits_immediately(self):
         self.studio.tracks(self.sid)

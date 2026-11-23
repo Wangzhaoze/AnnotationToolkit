@@ -13,10 +13,17 @@ import threading
 from collections import Counter
 from pathlib import Path
 
+import numpy as np
 from scipy.spatial.transform import Rotation
 
-CACHE_VERSION = 2
+CACHE_VERSION = 3
 FILL_ORIGINS = {'gap_fill', 'backfill', 'forward_fill'}
+# Motion from the map positions of a track: 90th-percentile distance from its median
+# position. Below the first value the object is static, above the second it moves;
+# in between the tracker's own label decides.
+MOTION_SPREAD = {'vehicle': (0.8, 2.0), 'other': (0.4, 1.0)}
+# Largest plausible map displacement per frame (10 Hz) before a position jump is flagged.
+MAX_STEP = {'vehicle': 4.0, 'other': 1.5}
 
 
 def compact(box: dict) -> dict:
@@ -30,7 +37,7 @@ def compact(box: dict) -> dict:
         w=[world['x'], world['y'], world['z']] if world else None, q=box.get('world_rotation_xyzw'),
         stage=box.get('source_stage'), origin=tracking.get('origin'), motion=box.get('motion_state'),
         manual=box.get('source_model') == 'manual', accepted=tracking.get('review_status') == 'manual_accepted',
-        pts=support.get('points'),
+        pts=support.get('points'), ms=tracking.get('motion_source'),
     )
 
 
@@ -137,13 +144,19 @@ class LayerIndex:
                     tid = row.get('track_id')
                     if not tid:
                         continue
-                    t = tracks.setdefault(tid, dict(track_id=tid, classes=Counter(), frames=[], stages=Counter(), manual=0, accepted=0, motion=Counter()))
+                    t = tracks.setdefault(tid, dict(track_id=tid, classes=Counter(), frames=[], stages=Counter(), manual=0, accepted=0, motion=Counter(),
+                                                    set_motion=Counter(), positions=[]))
                     t['classes'][row['class_name']] += 1; t['frames'].append(i); t['stages'][row.get('origin') or row.get('stage') or 'unknown'] += 1
                     t['manual'] += row['manual']; t['accepted'] += row['accepted']; t['motion'][row.get('motion') or 'unknown'] += 1
+                    if row.get('ms') == 'manual' and row.get('motion'):
+                        t['set_motion'][row['motion']] += 1
+                    if row.get('w'):
+                        t['positions'].append(row['w'][:2])
             for t in tracks.values():
                 t['class_name'] = t['classes'].most_common(1)[0][0]; t['first'] = t['frames'][0]; t['last'] = t['frames'][-1]; t['count'] = len(t['frames'])
                 t['class_flicker'] = len(t['classes']) > 1; t['motion_state'] = t['motion'].most_common(1)[0][0]
-                t['classes'] = dict(t['classes']); t['stages'] = dict(t['stages']); t.pop('motion')
+                t['motion'], t['motion_source'], t['spread'] = _classify(t)
+                t['classes'] = dict(t['classes']); t['stages'] = dict(t['stages']); t.pop('set_motion'); t.pop('positions')
             self._tracks = tracks
             return tracks
 
@@ -185,6 +198,12 @@ class LayerIndex:
             if t['class_flicker']:
                 cases.append(dict(rule='class_flicker', track_id=tid, frames=sorted(set(t['frames'])), class_name=t['class_name'],
                                   detail='One track carries several classes: ' + ', '.join(f'{k} x{v}' for k, v in t['classes'].items())))
+            cases.extend(_jumps(tid, t, rows))
+            weak = [i for i, r in rows if r.get('origin') not in FILL_ORIGINS and r.get('pts') is not None and r['pts'] < 5
+                    and math.hypot(r['c'][0], r['c'][1]) < 40 and not r['manual']]
+            if len(weak) >= 2 or (weak and t['count'] <= 3):
+                cases.append(dict(rule='weak_support', track_id=tid, frames=weak, class_name=t['class_name'],
+                                  detail=f'{len(weak)} detected box(es) within 40 m hold fewer than 5 LiDAR returns; possibly a false detection.'))
         ends = sorted(((t['last'], tid) for tid, t in tracks.items()), key=lambda x: x[0])
         starts: dict[int, list[str]] = {}
         for tid, t in tracks.items():
@@ -208,6 +227,26 @@ class LayerIndex:
             b = tracks[other]
             cases.append(dict(rule='possible_fragment', track_id=other, merge_into=tid, gap=gap, distance=round(distance, 2), frames=sorted(set(b['frames'])),
                               class_name=b['class_name'], detail=f'Starts {gap} frame(s) after {tid} ends, {distance:.1f} m away; may be the same object.'))
+        # Duplicates: two tracks boxing the same object in the same frame.
+        pairs: dict[tuple[str, str], list[int]] = {}
+        for i, rows in enumerate(frames):
+            boxed = [r for r in rows if r.get('track_id')]
+            if len(boxed) < 2:
+                continue
+            xy = np.array([r['c'][:2] for r in boxed]); width = np.array([min(r['s'][0], r['s'][1]) for r in boxed])
+            near = np.hypot(*(xy[:, None, :] - xy[None, :, :]).transpose(2, 0, 1)) < np.maximum(0.6, 0.5 * np.minimum(width[:, None], width[None, :]))
+            for a, b in zip(*np.nonzero(np.triu(near, 1))):
+                ta, tb = boxed[a]['track_id'], boxed[b]['track_id']
+                if ta != tb:
+                    pairs.setdefault(tuple(sorted((ta, tb))), []).append(i)
+        for (ta, tb), found in pairs.items():
+            short, long = sorted((ta, tb), key=lambda x: (tracks[x]['count'], x))
+            found = sorted(set(found))
+            # Objects passing close by overlap for a frame or two; duplicates stay together.
+            if len(found) < 3 and len(found) < tracks[short]['count']:
+                continue
+            cases.append(dict(rule='duplicate', track_id=short, merge_into=long, frames=sorted(set(found)), class_name=tracks[short]['class_name'],
+                              detail=f'Boxes the same object as {long} in {len(set(found))} frame(s); one of the two is a duplicate.'))
         return cases
 
     @staticmethod
@@ -231,3 +270,58 @@ def _runs(values: list[int]) -> list[list[int]]:
         else:
             runs.append([v])
     return runs
+
+
+def _classify(t: dict) -> tuple[str, str, float]:
+    """static / moving / uncertain: a motion set in the Studio wins, else the map positions decide."""
+    spread = 0.0
+    if len(t['positions']) >= 3:
+        xy = np.asarray(t['positions'], dtype=float)
+        spread = float(np.percentile(np.linalg.norm(xy - np.median(xy, axis=0), axis=1), 90))
+    if t['set_motion']:
+        label = t['set_motion'].most_common(1)[0][0]
+        return ('static' if label == 'static' else 'moving'), 'manual', round(spread, 2)
+    if len(t['positions']) < 3:
+        return 'uncertain', 'auto', round(spread, 2)
+    low, high = MOTION_SPREAD['vehicle' if _family(t['class_name']) == 'vehicle' else 'other']
+    if spread <= low:
+        return 'static', 'auto', round(spread, 2)
+    if spread >= high:
+        return 'moving', 'auto', round(spread, 2)
+    label = t['motion'].most_common(1)[0][0]
+    return ('static' if label == 'static' else 'moving' if label == 'dynamic' else 'uncertain'), 'auto', round(spread, 2)
+
+
+def _jumps(tid: str, t: dict, rows: list[tuple[int, dict]]) -> list[dict]:
+    """Sudden changes between neighbouring frames: heading (other than 180 degree flips), size, map position.
+
+    Static objects are skipped: pinning gives them one pose in every frame.
+    """
+    if t['motion'] == 'static':
+        return []
+    family = _family(t['class_name'])
+    yaw_limit = math.radians(30 if family == 'vehicle' else 45)
+    step_limit = MAX_STEP['vehicle' if family == 'vehicle' else 'other']
+    yaw, size, place = [], [], []
+    previous = None
+    for i, r in rows:
+        if previous is not None and i - previous[0] <= 2:
+            j, p = previous
+            if abs(r['s'][0] - p['s'][0]) > max(0.3, 0.15 * p['s'][0]) or abs(r['s'][1] - p['s'][1]) > max(0.25, 0.2 * p['s'][1]):
+                size.append(i)
+            a, b = world_yaw(p), world_yaw(r)
+            if a is not None and b is not None and family != 'pedestrian' and yaw_limit < abs(_wrap(b - a)) < 2.0:
+                yaw.append(i)
+            if r.get('w') and p.get('w') and math.dist(r['w'][:2], p['w'][:2]) / (i - j) > step_limit:
+                place.append(i)
+        previous = (i, r)
+    out = []
+    if yaw:
+        out.append(dict(rule='yaw_jump', track_id=tid, frames=yaw, class_name=t['class_name'],
+                        detail=f'Heading changes by more than {round(math.degrees(yaw_limit))} degrees between neighbouring frames in {len(yaw)} frame(s).'))
+    if size:
+        out.append(dict(rule='size_jump', track_id=tid, frames=size, class_name=t['class_name'], detail=f'Box size jumps between neighbouring frames in {len(size)} frame(s).'))
+    if place:
+        out.append(dict(rule='position_jump', track_id=tid, frames=place, class_name=t['class_name'],
+                        detail=f'Map position jumps more than {step_limit:g} m per frame in {len(place)} frame(s).'))
+    return out

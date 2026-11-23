@@ -1,7 +1,9 @@
 import type {
   Box, Calibration, Case, EditRequest, EvalResult, FrameIssue, HistoryItem, IssueDetail, Instance, Job, ModelProfile, Overview,
-  Session, Suggestion, TimelineFrame, TrackDetail, TrackSummary,
+  Session, Suggestion, TimelineFrame, TrackDetail, TrackObject, TrackSummary,
 } from "./types";
+
+type EditResult = { action_id: string; frames: number[]; layer: string; decision: string };
 
 export const API = "/api";
 
@@ -75,15 +77,20 @@ export const api = {
   boxes: (sid: string, i: number) => request<{ frame_index: number; layer: string | null; boxes: Box[] }>(`/studio/${sid}/frames/${i}/boxes`),
   issues: (sid: string, i: number) => request<{ frame_index: number; issues: FrameIssue[] }>(`/studio/${sid}/frames/${i}/issues`),
   instances: (sid: string, i: number) => request<{ instances: Instance[]; image_size: [number, number] }>(`/studio/${sid}/frames/${i}/instances`),
-  instancesPng: (sid: string, i: number) => `${API}/studio/${sid}/frames/${i}/instances.png`,
   evaluate: (sid: string, i: number, box: Partial<Box>) => post<EvalResult>(`/studio/${sid}/frames/${i}/evaluate`, { box }),
   detect: (sid: string, i: number, model: string, threshold: number) =>
     post<{ boxes: Box[] }>(`/studio/${sid}/frames/${i}/detect`, { model_profile_id: model, score_threshold: threshold }),
   tracks: (sid: string) => request<TrackSummary[]>(`/studio/${sid}/tracks`),
+  objects: (sid: string) => request<{ tracks: TrackObject[]; missing: Case[] }>(`/studio/${sid}/objects`),
+  pin: (sid: string, track: string) =>
+    request<{ w: [number, number, number]; q: [number, number, number, number]; size: { x: number; y: number; z: number }; class_name: string }>(`/studio/${sid}/tracks/${encodeURIComponent(track)}/pin`),
+  staticPlan: (sid: string) =>
+    post<{ tracks: number; boxes: number; filled: number; overlaps: number; per_track: { track_id: string; fill: number[]; overlaps: Record<string, number[]>; existing: number }[] }>(`/studio/${sid}/static/plan`),
+  staticApply: (sid: string) => post<EditResult>(`/studio/${sid}/static/apply`),
   track: (sid: string, id: string) => request<TrackDetail>(`/studio/${sid}/tracks/${encodeURIComponent(id)}`),
   issue: (sid: string, id: string) => request<IssueDetail>(`/studio/${sid}/issues/${encodeURIComponent(id)}`),
   suggestion: (sid: string, id: string) => request<Suggestion>(`/studio/${sid}/issues/${encodeURIComponent(id)}/suggestion`),
-  edit: (sid: string, body: EditRequest) => post<{ action_id: string; frames: number[]; layer: string; decision: string }>(`/studio/${sid}/edits`, body),
+  edit: (sid: string, body: EditRequest) => post<EditResult>(`/studio/${sid}/edits`, body),
   history: (sid: string) => request<HistoryItem[]>(`/studio/${sid}/history`),
   undo: (sid: string, id: string) => post<{ frames: number[] }>(`/studio/${sid}/history/${id}/undo`),
   redo: (sid: string, id: string) => post<{ frames: number[] }>(`/studio/${sid}/history/${id}/redo`),

@@ -197,7 +197,27 @@ export interface TrackSummary {
   accepted: number;
   class_flicker: boolean;
   motion_state: string;
+  /** From the map positions (``auto``) or set in the Studio (``manual``). */
+  motion: Motion;
+  motion_source: "manual" | "auto";
+  spread: number;
 }
+
+export type Motion = "static" | "moving" | "uncertain";
+
+/** A track in the track list: motion, open problems by type, how to close them. */
+export interface TrackObject extends TrackSummary {
+  kind: "track";
+  open: Record<string, number>;
+  resolved: number;
+  pending_ids: string[];
+  case_ids: string[];
+  priority: number;
+  focus: number;
+  status: "open" | "resolved" | "clean";
+}
+
+export interface TrackCheck { id: string; rule: string; frames: number[]; detail?: string | null; merge_into?: string | null; status: string }
 
 export interface TrackRow {
   frame: number;
@@ -221,6 +241,10 @@ export interface TrackRow {
 export interface TrackDetail extends TrackSummary {
   boxes: TrackRow[];
   issues: { id: string; frame: number; category: string; type: string; status: string }[];
+  /** LiDAR consistency checks of this track. */
+  checks: TrackCheck[];
+  /** False for static objects: the camera does not judge them (occlusion misleads it). */
+  camera_checks: boolean;
 }
 
 export interface HistoryItem {
@@ -250,6 +274,8 @@ export interface Instance {
   class_name: string;
   score: number;
   bbox: [number, number, number, number];
+  /** Mask outline(s) in image pixels; drawn by the camera view. */
+  polygons?: [number, number][][];
 }
 
 export interface ModelProfile {

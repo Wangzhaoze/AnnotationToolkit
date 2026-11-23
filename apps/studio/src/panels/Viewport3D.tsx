@@ -1,15 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Box as BoxIcon, Crosshair, Eye, Focus, Move3d, Navigation, Rotate3d, Route, ScanLine, Sparkles, Square } from "lucide-react";
+import { Crosshair, Eye, Focus, Move3d, Navigation, Rotate3d, Route, ScanLine, Sparkles, Square } from "lucide-react";
 import { LidarScene, type BoxStyle, type ViewMode } from "../three/LidarScene";
 import {
-  addBox, adoptProposal, beginEdit, confirmTrack, currentBoxes, editState, getState, revertTrack, select, setState, setView, trackActionState, updateBox, useI18n,
+  adoptProposal, beginEdit, currentBoxes, editState, getState, select, setState, setView, updateBox, useI18n,
   useStudio,
 } from "../store";
 import { FADED, boxColor, boxLabelHtml, boxStates, hasAttention } from "../lib/boxStyle";
 import { ROLE_COLORS, className, classColor } from "../lib/labels";
-import { pose, worldQuatToYaw, worldToLidar } from "../lib/geometry";
+import { pose, worldToLidar } from "../lib/geometry";
 import type { Box } from "../lib/types";
-import DraftBar from "../components/DraftBar";
 import PointLegend from "../components/PointLegend";
 
 export default function Viewport3D({ initialMode = "persp" as ViewMode }) {
@@ -63,7 +62,6 @@ export default function Viewport3D({ initialMode = "persp" as ViewMode }) {
   const states = useMemo(() => boxStates(boxes, s.data.issues), [boxes, s.data.issues]);
   // While an object is open, every other object is faded (still clickable).
   const isolated = s.view.isolate && !!s.selectedTrack;
-  const actions = trackActionState(s);
 
   useEffect(() => {
     const scene = sceneRef.current;
@@ -84,10 +82,6 @@ export default function Viewport3D({ initialMode = "persp" as ViewMode }) {
         opacity: isSel || isHover || attention || mark || s.view.colorBy !== "evidence" ? 1 : 0.8,
         label: showLabel ? boxLabelHtml(box, lang, mark) : null,
         labelClass: attention && !isSel ? "issue" : "",
-        actions: isSel ? [
-          { text: "✓", kind: "confirm", title: t("act.confirmTip"), disabled: !actions.canConfirm || s.busy, run: () => void confirmTrack() },
-          { text: "✗", kind: "revert", title: t("act.revertTip"), disabled: !actions.canRevert || s.busy, run: () => void revertTrack() },
-        ] : undefined,
       };
       return { box, style };
     });
@@ -108,12 +102,13 @@ export default function Viewport3D({ initialMode = "persp" as ViewMode }) {
     // A suggestion is only drawn while its card is hovered in the inspector.
     if (s.preview && s.view.ghosts) extras.push({ box: s.preview, kind: "preview", style: { color: ROLE_COLORS.suggestion, width: 2.6, dashed: true } });
     scene.setBoxes(styled, extras);
-  }, [boxes, states, s.selectedId, s.selectedTrack, hover, s.hoverId, s.view, s.proposals, s.frame, s.preview, s.data.issues, s.drafts, s.trackEdits, s.busy, actions.canConfirm, actions.canRevert, isolated, lang, t]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [boxes, states, s.selectedId, s.selectedTrack, hover, s.hoverId, s.view, s.proposals, s.frame, s.preview, s.data.issues, s.drafts, s.trackEdits, isolated, lang, t]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     sceneRef.current?.setHighlightBox(selected);
-    sceneRef.current?.attach(selected, gizmo);
-  }, [selected, gizmo]);
+    // The gizmo only exists in edit mode.
+    sceneRef.current?.attach(s.mode === "edit" ? selected : null, gizmo);
+  }, [selected, gizmo, s.mode]);
 
   // Trajectory of the selected track in the current LiDAR frame.
   useEffect(() => {
@@ -146,18 +141,6 @@ export default function Viewport3D({ initialMode = "persp" as ViewMode }) {
   const hovered = boxes.find((b) => b.id === hover);
   const nPoints = s.data.points ? s.data.points.length / 4 : 0;
 
-  const ghostOfTrack = () => {
-    // Place a box for the selected track by carrying it from the nearest frame (map-frame motion).
-    const detail = s.trackDetail;
-    if (!detail || !s.poses || selected) return;
-    const near = detail.boxes.reduce((a, r) => (Math.abs(r.frame - s.frame) < Math.abs(a.frame - s.frame) ? r : a), detail.boxes[0]);
-    if (!near?.w || !near.q) return;
-    const T = pose(s.poses, s.frame);
-    const c = worldToLidar(T, near.w);
-    const id = `${detail.track_id}-studio-${String(s.frame).padStart(6, "0")}`;
-    addBox({ id, class_name: near.class_name, score: 1, center: c, size: { x: near.s[0], y: near.s[1], z: near.s[2] }, yaw: worldQuatToYaw(T, near.q), roll: 0, pitch: 0, track_id: detail.track_id, source_model: "manual", source_stage: "manual" });
-  };
-
   return (
     <div className="viewport" ref={host}>
       <div className="overlay-tools">
@@ -169,10 +152,13 @@ export default function Viewport3D({ initialMode = "persp" as ViewMode }) {
           ))}
         </div>
         <div className="glass">
-          <button className={`btn sm icon ${gizmo === "translate" ? "on" : ""}`} title={t("v3d.move")} onClick={() => setGizmo(gizmo === "translate" ? null : "translate")}><Move3d size={14} /></button>
-          <button className={`btn sm icon ${gizmo === "rotate" ? "on" : ""}`} title={t("v3d.rotate")} onClick={() => setGizmo(gizmo === "rotate" ? null : "rotate")}><Rotate3d size={14} /></button>
+          {s.mode === "edit" ? (
+            <>
+              <button className={`btn sm icon ${gizmo === "translate" ? "on" : ""}`} title={t("v3d.move")} onClick={() => setGizmo(gizmo === "translate" ? null : "translate")}><Move3d size={14} /></button>
+              <button className={`btn sm icon ${gizmo === "rotate" ? "on" : ""}`} title={t("v3d.rotate")} onClick={() => setGizmo(gizmo === "rotate" ? null : "rotate")}><Rotate3d size={14} /></button>
+            </>
+          ) : null}
           <button className="btn sm icon" title={t("v3d.focus")} onClick={() => setState({ focusTick: s.focusTick + 1 })}><Crosshair size={14} /></button>
-          {!selected && s.trackDetail ? <button className="btn sm" title={t("v3d.fillTrackTip")} onClick={ghostOfTrack}><BoxIcon size={13} /> {t("v3d.fillTrack")}</button> : null}
         </div>
         <div className="glass">
           <select value={s.view.colorBy} onChange={(e) => setView({ colorBy: e.target.value as never })} title={t("v3d.colorBy")}>
@@ -201,7 +187,6 @@ export default function Viewport3D({ initialMode = "persp" as ViewMode }) {
         {hovered ? <span style={{ color: "#d9dee8" }}>{hovered.track_id} · {className(hovered.class_name, lang)} · {Math.hypot(hovered.center.x, hovered.center.y).toFixed(1)} m</span> : null}
         {s.data.loading ? <span className="pulse">{t("common.loading")}</span> : null}
       </div>
-      <DraftBar />
     </div>
   );
 }

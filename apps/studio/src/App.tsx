@@ -1,16 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { DockviewReact, type DockviewApi, type DockviewReadyEvent, type IDockviewPanelHeaderProps, type IDockviewPanelProps } from "dockview-react";
 import {
-  AlertTriangle, AppWindow, Box, Check, ChevronDown, ChevronLeft, ChevronRight, CircleSlash, Command, Keyboard, Languages, LayoutDashboard, ListChecks, Loader2,
-  Moon, Redo2, Save, Sun, Undo2, X,
+  AlertTriangle, AppWindow, Box, ChevronDown, ChevronRight, Command, Eye, Keyboard, Languages, LayoutDashboard, Loader2, Moon, PenLine, Sun, X,
 } from "lucide-react";
 import CommandPalette from "./CommandPalette";
 import ErrorBoundary from "./ErrorBoundary";
 import ProjectSetup from "./components/ProjectSetup";
 import { LAYOUT_KEY, PANELS, applyPreset, isPreset, openPanel } from "./layout";
 import { SHORTCUTS, installShortcuts } from "./shortcuts";
-import { className, issueName } from "./lib/labels";
-import { closeCase, init, nextCase, pendingCount, redoAction, saveDrafts, setView, toast, undoAction, useI18n, useStudio, visibleCases } from "./store";
+import { init, pendingCount, setMode, setView, toast, useI18n, useStudio } from "./store";
 import { WINDOW_NAME, WINDOW_PRESET, openWindow, sameOriginUrl } from "./sync";
 import { CONFIG } from "./config";
 
@@ -53,13 +51,12 @@ export default function App() {
   useEffect(() => { document.documentElement.dataset.theme = s.view.theme; }, [s.view.theme]);
   useEffect(() => { document.documentElement.lang = lang === "zh" ? "zh-CN" : "en"; }, [lang]);
   useEffect(() => { document.title = WINDOW_NAME === "main" ? "Annotation Studio" : `Annotation Studio · ${WINDOW_NAME}`; }, []);
-  // Opening a case also brings the track panel forward, unless that would hide the queue or the inspector.
+  // Opening an object brings its detail panel forward, unless that would hide the track list.
   useEffect(() => {
-    const tracks = api?.getPanel("tracks");
-    if (!api || !tracks || !s.activeCase) return;
-    const shared = ["cases", "inspector"].some((id) => api.getPanel(id)?.group.id === tracks.group.id);
-    if (!shared) tracks.api.setActive();
-  }, [api, s.activeCase?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+    const detail = api?.getPanel("detail");
+    if (!api || !detail || (!s.selectedTrack && !s.activeCase)) return;
+    if (api.getPanel("tracks")?.group.id !== detail.group.id) detail.api.setActive();
+  }, [api, s.selectedTrack, s.activeCase?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const onUnload = (e: BeforeUnloadEvent) => {
       // Another window keeps the unsaved changes alive; warn only when this is the last one.
@@ -101,10 +98,8 @@ export default function App() {
   const open = async (url: string, target: string) => {
     if (!(await openWindow(url, target))) toast(t("win.blocked"), "error");
   };
-  const cases = visibleCases(s);
-  const caseIndex = s.activeCase ? cases.findIndex((c) => c.id === s.activeCase!.id) : -1;
-  const pendingCases = s.cases.filter((c) => c.status === "pending").length;
-  const rail = useMemo(() => ["cases", "tracks", "history", "automation", "viewport", "bev", "camera", "editor", "inspector", "radar"], []);
+  const openProblems = s.objects.filter((o) => o.status === "open").length + s.cases.filter((c) => c.status === "pending").length;
+  const rail = useMemo(() => ["tracks", "detail", "history", "automation", "viewport", "bev", "camera", "editor", "radar"], []);
 
   if (s.status === "error") {
     if (s.needsProject) {
@@ -143,27 +138,10 @@ export default function App() {
           ) : <span className="row"><Loader2 size={13} className="spin" /> {t("app.loadingSeq")}</span>}
         </div>
         <span className="spacer" />
-        {s.activeCase ? (
-          <div className="row" style={{ gap: 4 }}>
-            <button className="btn icon sm ghost" onClick={() => nextCase(-1)} title={t("top.prevCase")}><ChevronLeft size={15} /></button>
-            <span className="chip" style={{ maxWidth: 380 }}>
-              <span className="mono">{caseIndex + 1}/{cases.length}</span>
-              <b className="ellipsis" style={{ color: "var(--text)" }}>{s.activeCase.track_id ?? s.activeCase.group_id}</b>
-              <span className="ellipsis">{className(s.activeCase.class_name, lang)} · {Object.keys(s.activeCase.types).map((x) => issueName(x, lang)).join(" / ")}</span>
-            </span>
-            <button className="btn icon sm ghost" onClick={() => nextCase(1)} title={t("top.nextCase")}><ChevronRight size={15} /></button>
-            <button className={`btn sm ok ${s.doneReady === s.activeCase.id ? "ready" : ""}`} disabled={s.activeCase.status === "done"} onClick={() => void closeCase("resolved")} title={t("top.resolveTip")}><Check size={13} /> {t("top.resolved")}</button>
-            <button className="btn sm" onClick={() => void closeCase("ignored")} title={t("top.ignoreTip")}><CircleSlash size={13} /> {t("top.ignore")}</button>
-          </div>
-        ) : pendingCases ? (
-          <button className="btn sm" onClick={() => nextCase(1)}><ListChecks size={13} /> {t("top.startReview", { n: pendingCases })}</button>
-        ) : null}
-        <span className="spacer" />
-        <button className={`btn sm ${changes ? "primary" : ""}`} disabled={!changes} onClick={() => void saveDrafts()} title={t("top.saveTip")}>
-          <Save size={13} /> {changes ? t("top.saveN", { n: changes }) : t("top.saved")}
-        </button>
-        <button className="btn icon sm ghost" onClick={() => void undoAction()} title={t("top.undo")}><Undo2 size={14} /></button>
-        <button className="btn icon sm ghost" onClick={() => void redoAction()} disabled={!s.redoStack.length} title={t("top.redo")}><Redo2 size={14} /></button>
+        <div className="seg mode-toggle" title={t("mode.tip")}>
+          <button className={s.mode === "view" ? "on" : ""} onClick={() => setMode("view")}><Eye size={13} /> {t("mode.view")}</button>
+          <button className={s.mode === "edit" ? "on edit" : ""} onClick={() => setMode("edit")}><PenLine size={13} /> {t("mode.edit")}</button>
+        </div>
         <div style={{ position: "relative" }}>
           <button className="btn sm ghost" onClick={() => setLayoutMenu(!layoutMenu)}><LayoutDashboard size={14} /> {t("top.layout")} <ChevronDown size={12} /></button>
           {layoutMenu ? (
@@ -212,7 +190,7 @@ export default function App() {
               {i === 4 ? <div className="sep" /> : null}
               <button className={`rail-btn ${openIds.includes(id) ? "active" : ""}`} title={t(def.title)} onClick={() => openPanel(api, id)}>
                 <def.icon size={16} />
-                {id === "cases" && pendingCases ? <span className="badge">{pendingCases > 99 ? "99+" : pendingCases}</span> : null}
+                {id === "tracks" && openProblems ? <span className="badge">{openProblems > 99 ? "99+" : openProblems}</span> : null}
               </button>
             </div>
           );
@@ -240,7 +218,8 @@ export default function App() {
         <span className="grow" />
         {s.peers.length ? <span className="peers" title={s.peers.map((p) => p.name).join(", ")}>{t("win.synced", { n: s.peers.length + 1 })} · {WINDOW_NAME}</span> : null}
         {s.session?.review ? <span>{t("status.review", { run: s.session.review.run_id })}</span> : null}
-        <span>{t("status.pending", { n: pendingCases })}</span>
+        <span>{t("status.pending", { n: openProblems })}</span>
+        <span className={`mode-pill ${s.mode}`}>{t(s.mode === "edit" ? "mode.edit" : "mode.view")}</span>
         <span>{t("status.autosave")} <button className="btn sm ghost" style={{ height: 18 }} onClick={() => setView({ autoSave: !s.view.autoSave })}>{s.view.autoSave ? t("common.on") : t("common.off")}</button></span>
       </footer>
 

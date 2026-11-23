@@ -119,6 +119,27 @@ def tracks(sid: str, search: str = '', limit: int = 2000):
     return call(sid, service.tracks, search, limit)
 
 
+@router.get('/{sid}/objects')
+def objects(sid: str):
+    return call(sid, service.objects)
+
+
+@router.get('/{sid}/tracks/{track_id}/pin')
+def pin(sid: str, track_id: str):
+    return call(sid, service.pin, track_id)
+
+
+@router.post('/{sid}/static/plan')
+def static_plan(sid: str):
+    """Read-only preview: how many static tracks get pinned and how many frames they are filled into."""
+    return call(sid, service.static_plan)
+
+
+@router.post('/{sid}/static/apply')
+def static_apply(sid: str):
+    return call(sid, service.static_apply)
+
+
 @router.get('/{sid}/tracks/{track_id}')
 def track(sid: str, track_id: str):
     return call(sid, service.track, track_id)

@@ -48,6 +48,11 @@ const ISSUE_NAMES: Record<string, Pair> = {
   heading_flip: ["朝向突变", "Heading flip"],
   possible_fragment: ["轨迹断裂", "Fragmented track"],
   class_flicker: ["轨迹类别跳变", "Class flicker"],
+  duplicate: ["重复框", "Duplicate box"],
+  yaw_jump: ["朝向突变", "Yaw jump"],
+  size_jump: ["尺寸突变", "Size jump"],
+  position_jump: ["位置突变", "Position jump"],
+  weak_support: ["点云支撑弱（疑似误检）", "Weak support (false detection?)"],
 };
 export const issueName = (code: string, lang: Lang) => pick(ISSUE_NAMES[code], lang, code);
 
@@ -74,6 +79,22 @@ const ISSUE_EXPLAIN: Record<string, Pair> = {
   possible_fragment: ["一条轨迹结束后不久，附近同类目标出现新ID，可能是同一物体被拆成两条轨迹。",
     "Shortly after a track ends, a nearby object of the same family starts a new ID; it may be the same object split in two."],
   class_flicker: ["同一轨迹的不同帧携带了不同类别。", "Frames of one track carry different classes."],
+  duplicate: ["同一帧里两个轨迹的框几乎重合，同一物体被检测了两次。删除多余的一个，或把它合并到另一个轨迹。",
+    "In the same frames two tracks box almost the same place: one object detected twice. Delete the extra one or merge it into the other track."],
+  yaw_jump: ["相邻帧朝向突然变化（不是180°翻转），通常是检测器朝向估计不稳定。",
+    "The heading changes abruptly between neighbouring frames (not a 180° flip), usually an unstable detector heading."],
+  size_jump: ["相邻帧框尺寸突然变化；同一物体的尺寸应保持一致，可用“统一尺寸”。",
+    "The box size changes abruptly between neighbouring frames; one object keeps one size: use Unify size."],
+  position_jump: ["相邻帧在地图中的位置跳动超出该类物体可能的速度，可能关联到了别的物体或位置错误。",
+    "The map position moves further than this kind of object can between neighbouring frames: a wrong association or a misplaced box."],
+  weak_support: ["40 m 内的检测框里只有很少 LiDAR 点，可能是误检。",
+    "A detected box within 40 m holds very few LiDAR returns: possibly a false detection."],
+};
+
+/** Mask colours per camera class (as the review run renders them). */
+export const MASK_COLORS: Record<string, string> = {
+  car: "60,180,255", person: "255,90,120", pedestrian: "255,90,120", bicycle: "70,230,150", bus: "255,160,40", van: "190,110,255",
+  motorcycle: "255,100,220", truck: "240,220,60",
 };
 export const issueExplain = (code: string, lang: Lang) => (ISSUE_EXPLAIN[code] ? pick(ISSUE_EXPLAIN[code], lang, "") : "");
 

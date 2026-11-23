@@ -1,21 +1,21 @@
 import { estimateYaw, fitToPoints, toLidar, boxRotation, wrapAngle, rad } from "./lib/geometry";
 import { tr, type Key } from "./lib/i18n";
 import { CLASS_ORDER } from "./lib/labels";
-import type { Box } from "./lib/types";
 import {
-  addBox, apply, closeCase, confirmTrack, currentBoxes, deleteBox, editBox, focusSelection, getState, nextCase, redoAction, revertTrack, saveDrafts, select,
-  setFrame, setState, setView, step, toast, togglePlay, undoAction, withLabel,
+  addNewObject, apply, currentBoxes, deleteBox, editBox, focusSelection, getState, nextProblem, redoAction, saveTrack, select, setFrame, setMode, setState, setView,
+  step, toast, togglePlay, undoAction, withLabel,
 } from "./store";
 
 export const SHORTCUTS: [string, Key][] = [
+  ["Ctrl+E", "sc.mode"],
   ["Space", "sc.play"],
   ["← / →", "sc.frames"],
-  ["[ / ]  ·  K / J", "sc.cases"],
-  ["Ctrl+Enter", "sc.resolve"],
-  ["Ctrl+I", "sc.ignoreCase"],
+  ["[ / ]  ·  K / J", "sc.problems"],
   ["Tab / Shift+Tab", "sc.cycle"],
   ["Esc", "sc.escape"],
   ["F", "sc.focus"],
+  ["H", "sc.isolate"],
+  ["C · M · L", "sc.toggles"],
   ["G / R", "sc.gizmo"],
   ["W A S D", "sc.nudge"],
   ["Q / E", "sc.rotate"],
@@ -26,14 +26,9 @@ export const SHORTCUTS: [string, Key][] = [
   ["X", "sc.flip"],
   ["1 – 7", "sc.class"],
   ["N", "sc.newBox"],
-  ["Enter", "sc.confirm"],
-  ["Ctrl+Backspace", "sc.revert"],
-  ["H", "sc.isolate"],
-  ["I", "sc.ignore"],
   ["Delete", "sc.delete"],
   ["Ctrl+S", "sc.save"],
   ["Ctrl+Z / Ctrl+Shift+Z", "sc.undo"],
-  ["C · M · L", "sc.toggles"],
   ["Ctrl+K", "sc.palette"],
   ["Ctrl+L", "sc.lang"],
   ["?", "sc.help"],
@@ -51,11 +46,6 @@ function resize(axis: "x" | "y" | "z", d: number) {
   if (s.selectedId) editBox(s.selectedId, (b) => ({ size: { ...b.size, [axis]: Math.max(0.1, b.size[axis] + d) } }));
 }
 
-export function newBoxAhead(): Box {
-  const uid = (n: number) => Math.random().toString(36).slice(2, 2 + n);
-  return { id: `studio-${uid(8)}`, class_name: "car", score: 1, center: { x: 10, y: 0, z: -1 }, size: { x: 4.4, y: 1.85, z: 1.6 }, yaw: 0, roll: 0, pitch: 0, track_id: `MAN-${uid(6)}`, source_model: "manual", source_stage: "manual" };
-}
-
 export function installShortcuts(openPalette: () => void, openHelp: () => void) {
   const handler = (e: KeyboardEvent) => {
     const target = e.target as HTMLElement;
@@ -65,24 +55,24 @@ export function installShortcuts(openPalette: () => void, openHelp: () => void) 
     const k = e.key;
     const fine = e.shiftKey;
     const selected = s.selectedId;
+    const edit = s.mode === "edit";
     let handled = true;
+    // ---- available in both modes (edits are refused in view mode)
     if (ctrl && k.toLowerCase() === "k") openPalette();
-    else if (ctrl && k.toLowerCase() === "s") void saveDrafts();
+    else if (ctrl && k.toLowerCase() === "e") setMode(edit ? "view" : "edit");
+    else if (ctrl && k.toLowerCase() === "l") setView({ lang: s.view.lang === "zh" ? "en" : "zh" });
+    else if (ctrl && k.toLowerCase() === "s") void saveTrack();
     else if (ctrl && k.toLowerCase() === "z" && e.shiftKey) void redoAction();
     else if (ctrl && k.toLowerCase() === "y") void redoAction();
     else if (ctrl && k.toLowerCase() === "z") void undoAction();
-    else if (ctrl && k === "Enter") void closeCase("resolved");
-    else if (ctrl && k.toLowerCase() === "i") void closeCase("ignored");
-    else if (ctrl && k.toLowerCase() === "l") setView({ lang: s.view.lang === "zh" ? "en" : "zh" });
-    else if (ctrl && k === "Backspace") void revertTrack();
     else if (ctrl) handled = false;
     else if (k === " ") togglePlay();
     else if (k === "ArrowRight") step(fine ? 10 : 1);
     else if (k === "ArrowLeft") step(fine ? -10 : -1);
     else if (k === "Home") setFrame(0);
     else if (k === "End") setFrame((s.session?.sequence.total_frames ?? 1) - 1);
-    else if (k === "]" || k === "j" || k === "J") nextCase(1);
-    else if (k === "[" || k === "k" || k === "K") nextCase(-1);
+    else if (k === "]" || k === "j" || k === "J") nextProblem(1);
+    else if (k === "[" || k === "k" || k === "K") nextProblem(-1);
     else if (k === "?") openHelp();
     else if (k === "Escape") {
       if (s.preview) setState({ preview: null, previewOption: null });
@@ -94,13 +84,14 @@ export function installShortcuts(openPalette: () => void, openHelp: () => void) 
         select(boxes[(at + (e.shiftKey ? -1 : 1) + boxes.length) % boxes.length].id, { focus: false });
       }
     } else if (k === "f" || k === "F") focusSelection();
-    else if (k === "g" || k === "G") setState({ gizmo: s.gizmo === "translate" ? null : "translate" });
+    else if (k === "h" || k === "H") setView({ isolate: !s.view.isolate });
     else if (k === "c" || k === "C") setView({ colorBy: s.view.colorBy === "evidence" ? "class" : s.view.colorBy === "class" ? "track" : "evidence" });
     else if (k === "m" || k === "M") setView({ masks: !s.view.masks });
     else if (k === "l" || k === "L") setView({ labels: s.view.labels === "selected" ? "issues" : s.view.labels === "issues" ? "all" : "selected" });
-    else if (k === "h" || k === "H") setView({ isolate: !s.view.isolate });
-    else if (k === "n" || k === "N") addBox(newBoxAhead());
-    else if (k === "Enter" && s.selectedTrack) void confirmTrack();
+    // ---- edit mode only
+    else if (!edit) handled = false;
+    else if (k === "g" || k === "G") setState({ gizmo: s.gizmo === "translate" ? null : "translate" });
+    else if (k === "n" || k === "N") addNewObject();
     else if (!selected) handled = false;
     // ---- box edits below require a selection
     else if (e.altKey && (k === "w" || k === "W")) resize("x", fine ? 0.02 : 0.1);
@@ -130,10 +121,7 @@ export function installShortcuts(openPalette: () => void, openHelp: () => void) 
       if (yaw != null) editBox(selected, { yaw });
       else toast(tr("toast.yawFail"), "error");
     } else if (/^[1-7]$/.test(k)) editBox(selected, { class_name: CLASS_ORDER[Number(k) - 1] });
-    else if (k === "i" || k === "I") {
-      const issues = s.data.issues.filter((i) => i.status === "pending" && i.annotation_id === selected).map((i) => i.id);
-      if (issues.length) void apply(withLabel("label.ignoreIssues", undefined, { kind: "ignore", decision: "ignored", issue_ids: issues }));
-    } else if (k === "Delete" || k === "Backspace") {
+    else if (k === "Delete" || k === "Backspace") {
       const b = currentBoxes(s).find((x) => x.id === selected);
       if (e.shiftKey && b?.track_id) {
         if (window.confirm(tr("confirm.deleteTrack", { id: b.track_id }))) void apply(withLabel("label.deleteTrack", { id: b.track_id }, { kind: "delete_track", track_ops: [{ op: "delete", track_id: b.track_id }], resolve_tracks: [b.track_id] }));

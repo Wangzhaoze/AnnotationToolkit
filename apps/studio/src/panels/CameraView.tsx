@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Crosshair, Layers, Maximize, ScanEye, Tag } from "lucide-react";
-import { api } from "../lib/api";
 import { FADED, boxColor, boxLabelText, boxStates, hasAttention } from "../lib/boxStyle";
 import { boxRotation, projectBoxEdges, projectPoint, projectionMatrix } from "../lib/geometry";
-import { ROLE_COLORS } from "../lib/labels";
+import { MASK_COLORS, ROLE_COLORS } from "../lib/labels";
 import { BUCKETS, IN_BOX_COLOR, bucket, palette, scalar } from "../lib/pointColor";
-import type { Box, Instance } from "../lib/types";
-import { confirmTrack, currentBoxes, editState, ensureCameraImage, registerCamera, revertTrack, select, setView, trackActionState, useI18n, useStudio } from "../store";
+import type { Box } from "../lib/types";
+import { currentBoxes, editState, ensureCameraImage, registerCamera, select, setView, useI18n, useStudio } from "../store";
 import PointLegend from "../components/PointLegend";
 
 type ViewT = { k: number; x: number; y: number };
@@ -23,7 +22,6 @@ export default function CameraView() {
   const canvas = useRef<HTMLCanvasElement>(null);
   const photo = useRef<HTMLCanvasElement>(null);
   const [view, setViewT] = useState<ViewT>({ k: 0.4, x: 0, y: 0 });
-  const [instances, setInstances] = useState<{ frame: number; items: Instance[] } | null>(null);
   const [labels, setLabels] = useState(true);
   const drag = useRef<{ x: number; y: number; vx: number; vy: number; moved: boolean } | null>(null);
   const fitted = useRef(false);
@@ -31,7 +29,6 @@ export default function CameraView() {
   const cal = s.data.calibration;
   const W = cal?.camera_rgb_intrinsics?.width ?? 1936;
   const H = cal?.camera_rgb_intrinsics?.height ?? 1216;
-  const sid = s.sid;
   const available = s.timeline[s.frame]?.camera?.rgb?.available !== false;
   const selected = boxes.find((b) => b.id === s.selectedId) ?? null;
 
@@ -39,7 +36,7 @@ export default function CameraView() {
   useEffect(() => registerCamera(), []);
   useEffect(() => {
     if (available) ensureCameraImage();
-  }, [s.data.frame, s.data.loading, s.data.image, available]);
+  }, [s.data.frame, s.data.loading, s.data.image, s.data.instances, s.view.masks, available]);
   useEffect(() => {
     const c = photo.current;
     const image = s.data.image;
@@ -51,17 +48,9 @@ export default function CameraView() {
     c.getContext("2d")!.drawImage(image, 0, 0, W, H);
   }, [s.data.image, W, H]);
 
-  // SAM3 masks are heavy (rendered per frame on the server): only shown while paused.
-  const masksOn = s.view.masks && !s.playing;
-  useEffect(() => {
-    if (!sid || !masksOn || !s.session?.review) return;
-    let live = true;
-    api.instances(sid, s.frame).then((r) => live && setInstances({ frame: s.frame, items: r.instances })).catch(() => live && setInstances(null));
-    return () => {
-      live = false;
-    };
-  }, [sid, s.frame, masksOn, s.session?.review]);
-
+  // SAM3 masks come with every frame as outlines and are drawn here, also during playback.
+  const masksOn = s.view.masks;
+  const instances = s.data.instances;
   const fit = useCallback(() => {
     const el = stage.current;
     if (!el) return;
@@ -154,9 +143,24 @@ export default function CameraView() {
         for (const n of members) ctx.fillRect(cloud.u[n] - rr / 2, cloud.v[n] - rr / 2, rr, rr);
       });
     }
-    if (masksOn && instances?.frame === s.frame && labels) {
+    if (masksOn && instances) {
+      for (const inst of [...instances].sort((a, b) => a.score - b.score)) {
+        const rgb = MASK_COLORS[inst.class_name] ?? "200,200,200";
+        ctx.beginPath();
+        for (const poly of inst.polygons ?? []) {
+          poly.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+          ctx.closePath();
+        }
+        ctx.fillStyle = `rgba(${rgb},0.38)`;
+        ctx.fill("evenodd");
+        ctx.strokeStyle = `rgba(${rgb},0.95)`;
+        ctx.lineWidth = 1.5 * unit;
+        ctx.stroke();
+      }
+    }
+    if (masksOn && instances && labels) {
       ctx.font = `600 ${Math.round(12 * unit)}px Inter, sans-serif`;
-      for (const inst of instances.items) {
+      for (const inst of instances) {
         const [x1, y1, x2, y2] = inst.bbox;
         ctx.setLineDash([6 * unit, 4 * unit]);
         ctx.strokeStyle = "rgba(255,255,255,0.35)";
@@ -277,24 +281,14 @@ export default function CameraView() {
   const delta = s.timeline[s.frame]?.camera?.rgb?.delta_ms;
   const selectedBBox = projected.find((p) => p.box.id === s.selectedId)?.bbox ?? null;
   const previewBBox = previewEdges.length ? bboxOf(previewEdges) : null;
-  const actions = trackActionState(s);
-  const stageW = stage.current?.clientWidth ?? 0;
 
   return (
     <div className="viewport">
       <div ref={stage} className={`camera-stage ${drag.current?.moved ? "dragging" : ""}`} onWheel={onWheel} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onDoubleClick={() => zoomTo(selectedBBox ?? previewBBox)}>
         <div className="camera-content" style={{ width: W, height: H, transform: `translate(${view.x}px, ${view.y}px) scale(${view.k})` }}>
           <canvas ref={photo} style={{ width: W, height: H }} />
-          {masksOn && sid && s.session?.review ? <img src={api.instancesPng(sid, s.frame)} width={W} height={H} alt="" draggable={false} onError={(e) => ((e.target as HTMLImageElement).style.display = "none")} onLoad={(e) => ((e.target as HTMLImageElement).style.display = "")} /> : null}
           <canvas ref={canvas} style={{ width: W, height: H }} />
         </div>
-        {selectedBBox ? (
-          <div className="cam-actions" style={{ left: Math.max(4, Math.min(stageW - 62, view.x + selectedBBox[2] * view.k + 6)), top: Math.max(4, view.y + selectedBBox[1] * view.k) }}
-            onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
-            <button className="box-act confirm" disabled={!actions.canConfirm || s.busy} title={t("act.confirmTip")} onClick={() => void confirmTrack()}>✓</button>
-            <button className="box-act revert" disabled={!actions.canRevert || s.busy} title={t("act.revertTip")} onClick={() => void revertTrack()}>✗</button>
-          </div>
-        ) : null}
       </div>
       {!available ? <div className="empty" style={{ position: "absolute", inset: 0 }}>{t("cam.noImage")}</div> : null}
       <div className="overlay-tools">

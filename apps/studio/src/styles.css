@@ -342,3 +342,36 @@ select.input { padding-right: 4px; }
 .setup-error { color: var(--danger); font-size: 12px; white-space: pre-wrap; }
 .crumb.click { cursor: pointer; border-radius: 6px; padding: 2px 6px; }
 .crumb.click:hover { background: var(--panel-2); }
+
+/* ------------------------------------------------------- view / edit mode */
+.mode-toggle button { display: inline-flex; align-items: center; gap: 5px; }
+.mode-toggle button.on.edit { background: rgba(255, 176, 32, .18); color: #ffb020; }
+.mode-pill { padding: 0 8px; border-radius: 9px; font-weight: 600; }
+.mode-pill.view { color: var(--muted); background: var(--panel-3); }
+.mode-pill.edit { color: #ffb020; background: rgba(255, 176, 32, .16); }
+.hint-box { padding: 8px 10px; border-radius: 8px; background: var(--panel-2); border: 1px dashed var(--border-strong); color: var(--muted); font-size: 12px; }
+
+/* ------------------------------------------------------------ track list */
+.filters { flex-direction: column; align-items: stretch; gap: 6px; min-height: 0; padding-top: 4px; padding-bottom: 6px; }
+.filters .seg { align-self: flex-start; }
+.row.chips { flex-wrap: wrap; gap: 4px; }
+.chip.problem b { margin-left: 3px; color: var(--text); font-weight: 600; }
+.obj-row { position: absolute; left: 0; right: 0; height: 50px; padding: 6px 10px 6px 12px; overflow: hidden; }
+.obj-row .meta { margin-top: 3px; flex-wrap: nowrap; overflow: hidden; }
+.obj-row .meta.muted { font-size: 11px; }
+.in-frame { width: 6px; height: 6px; border-radius: 3px; background: var(--accent); flex: none; }
+.motion { flex: none; }
+.motion.static { color: #7dd3fc; }
+.motion.moving { color: #34d399; }
+.motion.uncertain { color: var(--faint); }
+.motion.missing { color: #ff9f1c; }
+
+/* ----------------------------------------------------------- track detail */
+.panel.detail { display: flex; flex-direction: column; }
+.panel.detail > .panel-body { flex: 1; min-height: 0; overflow: auto; }
+.detail-actions { flex: none; display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-top: 1px solid var(--border); background: var(--panel); }
+.detail-actions .btn:disabled { opacity: .45; }
+.section .chip.click:disabled { opacity: .5; cursor: default; }
+.obj-row .meta > .tag { flex: none; }
+.obj-row .meta > span:last-child { flex: none; white-space: nowrap; }
+.obj-row .meta > .grow { min-width: 4px; }

@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { DockviewApi } from "dockview-react";
-import { AppWindow, ArrowRight, Box, Focus, Hash, Keyboard, Languages, LayoutDashboard, ListChecks, Route, Save, SunMoon, Undo2 } from "lucide-react";
+import { AppWindow, ArrowRight, Box, EyeOff, Focus, Hash, Keyboard, Languages, LayoutDashboard, PenLine, Route, Save, SunMoon, Undo2 } from "lucide-react";
 import { PANELS, applyPreset } from "./layout";
 import { className, issueName } from "./lib/labels";
-import { nextCase, openCase, openTrack, saveDrafts, setFrame, setView, toast, undoAction, useI18n, useStudio } from "./store";
+import { nextProblem, openCase, openObject, saveTrack, setFrame, setMode, setView, toast, undoAction, useI18n, useStudio } from "./store";
 import { openWindow, sameOriginUrl } from "./sync";
 
 type Item = { id: string; label: string; hint?: string; icon: React.ReactNode; run: () => void };
@@ -24,19 +24,20 @@ export default function CommandPalette({ api, onClose, onHelp }: { api: Dockview
       out.push({ id: "frame", label: t("cmd.goFrame", { n }), icon: <Hash size={14} />, run: () => setFrame(n - 1) });
     }
     if (q.length >= 2) {
-      for (const tk of s.tracks.filter((x) => x.track_id.toLowerCase().includes(q)).slice(0, 8)) {
+      for (const o of s.objects.filter((x) => x.track_id.toLowerCase().includes(q)).slice(0, 8)) {
         out.push({
-          id: "track-" + tk.track_id, label: t("cmd.track", { id: tk.track_id }), hint: `${className(tk.class_name, lang)} · ${tk.first + 1}–${tk.last + 1}`, icon: <Route size={14} />,
-          run: () => void openTrack(tk.track_id, s.frame >= tk.first && s.frame <= tk.last ? s.frame : tk.first),
+          id: "track-" + o.track_id, label: t("cmd.track", { id: o.track_id }), hint: `${className(o.class_name, lang)} · ${o.first + 1}–${o.last + 1}`, icon: <Route size={14} />,
+          run: () => openObject(o),
         });
       }
-      for (const c of s.cases.filter((x) => `${x.track_id ?? ""} ${x.group_id ?? ""}`.toLowerCase().includes(q)).slice(0, 5)) {
-        out.push({ id: "case-" + c.id, label: t("cmd.case", { id: c.track_id ?? c.group_id ?? c.id }), hint: Object.keys(c.types).map((x) => issueName(x, lang)).join(" / "), icon: <ListChecks size={14} />, run: () => void openCase(c) });
+      for (const c of s.cases.filter((x) => `${x.group_id ?? ""}`.toLowerCase().includes(q)).slice(0, 5)) {
+        out.push({ id: "case-" + c.id, label: t("cmd.case", { id: c.group_id ?? c.id }), hint: Object.keys(c.types).map((x) => issueName(x, lang)).join(" / "), icon: <EyeOff size={14} />, run: () => void openCase(c) });
       }
     }
     const commands: Item[] = [
-      { id: "next", label: t("cmd.next"), hint: "]", icon: <ArrowRight size={14} />, run: () => nextCase(1) },
-      { id: "save", label: t("cmd.save"), hint: "Ctrl+S", icon: <Save size={14} />, run: () => void saveDrafts() },
+      { id: "mode", label: t(s.mode === "edit" ? "cmd.modeView" : "cmd.modeEdit"), hint: "Ctrl+E", icon: <PenLine size={14} />, run: () => setMode(s.mode === "edit" ? "view" : "edit") },
+      { id: "next", label: t("cmd.next"), hint: "]", icon: <ArrowRight size={14} />, run: () => nextProblem(1) },
+      { id: "save", label: t("cmd.save"), hint: "Ctrl+S", icon: <Save size={14} />, run: () => void saveTrack() },
       { id: "undo", label: t("cmd.undo"), hint: "Ctrl+Z", icon: <Undo2 size={14} />, run: () => void undoAction() },
       { id: "lang", label: t("cmd.lang"), hint: "Ctrl+L", icon: <Languages size={14} />, run: () => setView({ lang: lang === "zh" ? "en" : "zh" }) },
       { id: "theme", label: t("cmd.theme"), icon: <SunMoon size={14} />, run: () => setView({ theme: s.view.theme === "dark" ? "light" : "dark" }) },
@@ -58,7 +59,7 @@ export default function CommandPalette({ api, onClose, onHelp }: { api: Dockview
     ];
     out.push(...commands.filter((c) => !q || c.label.toLowerCase().includes(q) || c.id.includes(q)));
     return out.slice(0, 40);
-  }, [query, s.tracks, s.cases, s.view, s.session, s.frame, api, onHelp, t, lang]);
+  }, [query, s.objects, s.cases, s.view, s.mode, s.session, s.frame, api, onHelp, t, lang]);
 
   useEffect(() => { setAt(0); }, [query]);
   const run = (item?: Item) => {
