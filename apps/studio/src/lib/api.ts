@@ -1,6 +1,6 @@
 import type {
-  Box, Calibration, Case, EditRequest, EvalResult, FrameIssue, HistoryItem, IssueDetail, Instance, Job, ModelProfile, Overview,
-  Session, Suggestion, TimelineFrame, TrackDetail, TrackObject, TrackSummary,
+  Box, Calibration, Case, EditRequest, EvalResult, FrameIssue, HistoryItem, IssueDetail, Instance, ModelProfile, Overview,
+  PipelineJob, PipelinePreview, PipelineSettings, PipelineStatus, Session, Suggestion, TimelineFrame, TrackDetail, TrackObject, TrackSummary,
 } from "./types";
 
 type EditResult = { action_id: string; frames: number[]; layer: string; decision: string };
@@ -96,6 +96,16 @@ export const api = {
   redo: (sid: string, id: string) => post<{ frames: number[] }>(`/studio/${sid}/history/${id}/redo`),
   reviewUndo: (sid: string, id: string) => post<unknown>(`/sequences/${sid}/camera-review/actions/${id}/undo`, { confirmed: true }),
   models: (sid: string) => request<{ default_model_profile_id: string; profiles: ModelProfile[] }>(`/jobs/auto-label/models?sequence_id=${sid}`),
-  startTracking: (body: Record<string, unknown>) => post<Job>("/jobs/tracking", body),
-  job: (id: string) => request<Job>(`/jobs/${id}`),
+  /** One CSV with every saved box of the scene (download). */
+  tracklistUrl: (sid: string) => `${API}/studio/${sid}/tracklist.csv`,
+  importTracklist: (sid: string, csv: string, name: string) =>
+    request<PipelineJob>(`/studio/${sid}/tracklist?name=${encodeURIComponent(name)}`, { method: "POST", body: csv, headers: { "Content-Type": "text/csv" } }),
+  pipeline: (sid: string) => request<PipelineStatus>(`/studio/${sid}/pipeline`),
+  pipelineSettings: (sid: string, settings: PipelineSettings) =>
+    request<PipelineSettings>(`/studio/${sid}/pipeline/settings`, { method: "PUT", body: JSON.stringify({ settings }) }),
+  pipelineDetect: (sid: string, settings: PipelineSettings, fresh: boolean) => post<PipelineJob>(`/studio/${sid}/pipeline/detect`, { settings, fresh }),
+  pipelinePreview: (sid: string, settings: PipelineSettings) => post<PipelinePreview>(`/studio/${sid}/pipeline/preview`, { settings }),
+  pipelineTrack: (sid: string, settings: PipelineSettings) => post<PipelineJob>(`/studio/${sid}/pipeline/track`, { settings }),
+  pipelinePublish: (sid: string) => post<PipelineJob>(`/studio/${sid}/pipeline/publish`),
+  pipelineCancel: (sid: string) => post<PipelineStatus>(`/studio/${sid}/pipeline/cancel`),
 };

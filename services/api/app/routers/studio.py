@@ -1,20 +1,23 @@
 """Annotation Studio endpoints: review cases, suggestions, undoable edits."""
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Response, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
 
 from app.dependencies import annotation_store, dataset_registry
 from app.routers.camera_review import service as review_service
 from app.services.camera_review import ReviewConflict
 from app.services.studio import StudioService
+from app.services.studio_pipeline import PipelineService
 
 router = APIRouter(prefix='/studio', tags=['studio'])
 service = StudioService(annotation_store, dataset_registry, review_service, os.getenv('WORKER_URL', 'http://localhost:8010'))
+pipeline = PipelineService(service)
 
 
 class EditRequest(BaseModel):
@@ -39,6 +42,11 @@ class StaticSpanRequest(BaseModel):
     w: list[float] = Field(min_length=3, max_length=3)
     q: list[float] = Field(min_length=4, max_length=4)
     size: dict[str, float]
+
+
+class PipelineRequest(BaseModel):
+    settings: dict[str, Any] = Field(default_factory=dict)
+    fresh: bool = False
 
 
 class DetectRequest(BaseModel):
@@ -140,6 +148,62 @@ def static_apply(sid: str):
     return call(sid, service.static_apply)
 
 
+@router.get('/{sid}/pipeline')
+def pipeline_status(sid: str):
+    return call(sid, pipeline.status)
+
+
+@router.put('/{sid}/pipeline/settings')
+def pipeline_settings(sid: str, payload: PipelineRequest):
+    return call(sid, pipeline.save_settings, payload.settings)
+
+
+@router.post('/{sid}/pipeline/detect')
+def pipeline_detect(sid: str, payload: PipelineRequest):
+    """Run every enabled model on every frame (fresh: a new detection run, else continue the latest)."""
+    return call(sid, pipeline.start_detection, payload.settings, payload.fresh)
+
+
+@router.post('/{sid}/pipeline/preview')
+def pipeline_preview(sid: str, payload: PipelineRequest):
+    """Read-only: boxes per class that pass the filter."""
+    return call(sid, pipeline.preview, payload.settings)
+
+
+@router.post('/{sid}/pipeline/track')
+def pipeline_track(sid: str, payload: PipelineRequest):
+    """Filter and link the latest detections into a staged layer (not shown until published)."""
+    return call(sid, pipeline.start_tracking, payload.settings)
+
+
+@router.post('/{sid}/pipeline/publish')
+def pipeline_publish(sid: str):
+    """Back up the current layers and Studio history, then make the staged tracking result the active layer."""
+    return call(sid, pipeline.start_publish)
+
+
+@router.post('/{sid}/pipeline/cancel')
+def pipeline_cancel(sid: str):
+    return call(sid, pipeline.cancel)
+
+
+@router.get('/{sid}/tracklist.csv')
+def tracklist_export(sid: str):
+    """Every saved box of the active annotations as one scene CSV (see studio_tracklist.py for the columns)."""
+    name, text = call(sid, pipeline.export_csv)
+    return Response(text, media_type='text/csv; charset=utf-8', headers={'Content-Disposition': f'attachment; filename="{name}"'})
+
+
+@router.post('/{sid}/tracklist')
+async def tracklist_import(sid: str, request: Request, name: str = ''):
+    """Make a scene CSV (request body) the active annotations; the current ones are backed up first."""
+    try:
+        text = (await request.body()).decode('utf-8-sig')
+    except UnicodeDecodeError as exc:
+        raise HTTPException(400, 'CSV must be UTF-8') from exc
+    return call(sid, pipeline.start_import, text, name)
+
+
 @router.get('/{sid}/tracks/{track_id}')
 def track(sid: str, track_id: str):
     return call(sid, service.track, track_id)
@@ -190,6 +254,7 @@ def redo(sid: str, action_id: str):
 # Studio windows on any port (3400, 3401, ...) join this relay; every message is passed
 # to the other windows unchanged (state patches, snapshots, frame readiness).
 peers: dict[WebSocket, str] = {}
+relay_loop: asyncio.AbstractEventLoop | None = None
 
 
 async def relay(source: WebSocket | None, text: str) -> None:
@@ -204,8 +269,9 @@ async def relay(source: WebSocket | None, text: str) -> None:
 
 @router.websocket('/sync')
 async def sync(websocket: WebSocket, client: str = '', name: str = ''):
+    global relay_loop
     await websocket.accept()
-    peers[websocket] = client
+    peers[websocket] = client; relay_loop = asyncio.get_running_loop()
     try:
         while True:
             await relay(websocket, await websocket.receive_text())
@@ -215,3 +281,13 @@ async def sync(websocket: WebSocket, client: str = '', name: str = ''):
         peers.pop(websocket, None)
         if client:
             await relay(None, json.dumps({'t': 'bye', 'from': client}))
+
+
+def announce(message: dict) -> None:
+    """Tell every Studio window about a server-side change (callable from worker threads)."""
+    if relay_loop is not None and peers:
+        asyncio.run_coroutine_threadsafe(relay(None, json.dumps(message)), relay_loop)
+
+
+# A published tracking result replaces the active layer: every window starts over on it.
+pipeline.on_publish = lambda sid, run: announce({'t': 'published', 'from': 'server', 'sid': sid, 'run': run})

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Crosshair, Layers, Maximize, ScanEye, Tag } from "lucide-react";
+import { CameraOff, Crosshair, Layers, Maximize, ScanEye, Tag } from "lucide-react";
 import { FADED, boxColor, boxLabelText, boxStates, hasAttention } from "../lib/boxStyle";
 import { boxRotation, projectBoxEdges, projectPoint, projectionMatrix } from "../lib/geometry";
 import { MASK_COLORS, ROLE_COLORS } from "../lib/labels";
@@ -290,11 +290,11 @@ export default function CameraView() {
           <canvas ref={canvas} style={{ width: W, height: H }} />
         </div>
       </div>
-      {!available ? <div className="empty" style={{ position: "absolute", inset: 0 }}>{t("cam.noImage")}</div> : null}
+      {!available ? <div className="empty" style={{ position: "absolute", inset: 0 }}><CameraOff size={20} /></div> : null}
       <div className="overlay-tools">
         <div className="glass">
-          <button className={`btn sm ${s.view.masks ? "on" : ""}`} title={t("cam.masksTip")} onClick={() => setView({ masks: !s.view.masks })}><Layers size={13} /> {t("cam.masks")}</button>
-          <button className={`btn sm ${s.view.cameraPoints ? "on" : ""}`} title={t("cam.pointsTip")} onClick={() => setView({ cameraPoints: !s.view.cameraPoints })}><ScanEye size={13} /> {t("cam.points")}</button>
+          <button className={`btn sm ${s.view.masks ? "on" : ""}`} onClick={() => setView({ masks: !s.view.masks })}><Layers size={13} /> {t("cam.masks")}</button>
+          <button className={`btn sm ${s.view.cameraPoints ? "on" : ""}`} onClick={() => setView({ cameraPoints: !s.view.cameraPoints })}><ScanEye size={13} /> {t("cam.points")}</button>
           <button className={`btn sm icon ${labels ? "on" : ""}`} title={t("cam.labels")} onClick={() => setLabels(!labels)}><Tag size={13} /></button>
         </div>
         <div className="glass">

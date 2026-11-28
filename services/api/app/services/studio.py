@@ -91,14 +91,18 @@ class StudioService:
             return self.indexes[sid]
 
     def _review(self, sid):
-        """(db, paths) for the camera review run, or None when there is none."""
+        """(db, paths) for the camera review run, or None when there is none for the active layers."""
         try:
             data, run, cfg, active = self.review.locate(sid)
         except (FileNotFoundError, ValueError):
             return None
-        if not active or active.get('status') != 'complete':
+        if not active or active.get('status') != 'complete' or not self._review_bound(sid, cfg):
             return None
         return self.review.connect(sid)
+
+    def _review_bound(self, sid, cfg) -> bool:
+        """A review describes the boxes of the layer it analysed: only use it while that layer is active."""
+        return cfg.get('input_tracking_run') in self.index(sid)._layers()
 
     def _history_db(self, sid) -> sqlite3.Connection:
         path = self.store._sequence_root(sid) / 'studio' / 'history.sqlite'
@@ -170,7 +174,7 @@ class StudioService:
         try:
             data, run, cfg, active = self.review.locate(sid)
             review = dict(run_id=cfg['run_id'], input_layer=cfg['input_tracking_run'], analysis_version=(active or {}).get('version'),
-                          complete=bool(active and active.get('status') == 'complete'), prompts=cfg['prompts'],
+                          complete=bool(active and active.get('status') == 'complete'), bound=self._review_bound(sid, cfg), prompts=cfg['prompts'],
                           limits={k: cfg.get(k) for k in ('max_review_distance_m', 'min_review_distance_m', 'fov_margin_px', 'min_visible_points')})
         except (FileNotFoundError, ValueError):
             pass
@@ -1198,7 +1202,9 @@ class StudioService:
                             boxes=sum(len(c['before']) + len(c['after']) for c in payload['changes']), issues=len(payload.get('issue_ids') or []),
                             decision=payload.get('decision')))
         try:
-            for a in self.review.history(sid):
+            # Camera-review actions belong to the layer that review analysed.
+            reviewed = self._review_bound(sid, self.review.locate(sid)[2])
+            for a in self.review.history(sid) if reviewed else []:
                 out.append(dict(id=a['id'], source='review', created=a['created'], kind=a['kind'], label=f'Camera Review · {a["kind"]}', status=a['status'], frames=[], boxes=None, issues=None))
         except (FileNotFoundError, ValueError):
             pass

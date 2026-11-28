@@ -1,6 +1,6 @@
 import type { ComponentType } from "react";
 import type { DockviewApi } from "dockview-react";
-import { Bot, Box, Camera, History, Info, LayoutDashboard, ListTree, Map as MapIcon, PenTool, Radar, type LucideIcon } from "lucide-react";
+import { Bot, Box, Camera, History, Info, LayoutDashboard, ListTree, Map as MapIcon, PenTool, Radar, Workflow, type LucideIcon } from "lucide-react";
 import Viewport3D from "./panels/Viewport3D";
 import CameraView from "./panels/CameraView";
 import BoxEditor from "./panels/BoxEditor";
@@ -8,6 +8,7 @@ import TrackList from "./panels/TrackList";
 import TrackDetail from "./panels/TrackDetail";
 import HistoryPanel from "./panels/HistoryPanel";
 import AutomationPanel from "./panels/AutomationPanel";
+import PipelinePanel from "./panels/PipelinePanel";
 import RadarView from "./panels/RadarView";
 import Timeline from "./panels/Timeline";
 import { tr, type Key } from "./lib/i18n";
@@ -23,6 +24,7 @@ export const PANELS: Record<string, PanelDef> = {
   detail: { title: "panel.detail", icon: Info, component: TrackDetail },
   history: { title: "panel.history", icon: History, component: HistoryPanel },
   automation: { title: "panel.automation", icon: Bot, component: AutomationPanel },
+  pipeline: { title: "panel.pipeline", icon: Workflow, component: PipelinePanel },
   radar: { title: "panel.radar", icon: Radar, component: RadarView },
   timeline: { title: "panel.timeline", icon: LayoutDashboard, component: Timeline },
 };
@@ -75,6 +77,7 @@ export function applyPreset(api: DockviewApi, preset: Preset) {
     add(api, "camera", { referencePanel: "editor", direction: "below" });
     add(api, "detail", { direction: "right" });
     add(api, "automation", { referencePanel: "detail", direction: "within" });
+    add(api, "pipeline", { referencePanel: "detail", direction: "within" });
     add(api, "timeline", { direction: "below" });
     api.getPanel("tracks")?.api.setActive();
     api.getPanel("detail")?.api.setActive();
@@ -88,6 +91,7 @@ export function applyPreset(api: DockviewApi, preset: Preset) {
     add(api, "history", { referencePanel: "tracks", direction: "within" });
     add(api, "detail", { direction: "right" });
     add(api, "automation", { referencePanel: "detail", direction: "within" });
+    add(api, "pipeline", { referencePanel: "detail", direction: "within" });
     add(api, "timeline", { direction: "below" });
     api.getPanel("tracks")?.api.setActive();
     api.getPanel("detail")?.api.setActive();
@@ -101,7 +105,7 @@ export function openPanel(api: DockviewApi | null, id: string) {
   if (!api) return;
   const existing = api.getPanel(id);
   if (existing) return existing.api.setActive();
-  const anchor = id === "bev" || id === "radar" ? "viewport" : id === "editor" ? "camera" : id === "history" ? "tracks" : id === "automation" ? "detail" : null;
+  const anchor = id === "bev" || id === "radar" ? "viewport" : id === "editor" ? "camera" : id === "history" ? "tracks" : id === "automation" || id === "pipeline" ? "detail" : null;
   const ref = anchor && api.getPanel(anchor) ? anchor : null;
   add(api, id, ref ? { referencePanel: ref, direction: id === "bev" || id === "radar" || id === "editor" ? "right" : "within" }
     : { direction: id === "timeline" ? "below" : id === "tracks" ? "left" : "right" });

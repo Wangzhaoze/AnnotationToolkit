@@ -71,12 +71,11 @@ export default function ProjectSetup({ onDone }: { onDone?: () => void }) {
           <div className="setup-browser">
             <button className="list-item" onClick={() => browse(parent)}><ArrowUp size={12} /> ..</button>
             {entries.map((e) => <button key={e.path} className="list-item" onClick={() => browse(e.path)}><Folder size={12} /> {e.name}</button>)}
-            {!entries.length ? <div className="muted" style={{ padding: 8 }}>{t("setup.emptyFolder")}</div> : null}
           </div>
         ) : null}
         <div className="row" style={{ marginTop: 8 }}>
           <input className="input grow" placeholder={t("setup.namePlaceholder")} value={name} onChange={(e) => setName(e.target.value)} onKeyDown={stop} />
-          <button className="btn sm" disabled={!name.trim() || !path.trim() || !!busy} title={t("setup.createTip")}
+          <button className="btn sm" disabled={!name.trim() || !path.trim() || !!busy}
             onClick={() => void run("create", () => api.projectCreate(name.trim(), path.trim()))}>
             {busy === "create" ? <Loader2 size={12} className="spin" /> : <FolderPlus size={12} />} {t("setup.create")}
           </button>
@@ -103,7 +102,7 @@ export default function ProjectSetup({ onDone }: { onDone?: () => void }) {
           </button>
         </div>
         <div className="muted" style={{ marginTop: 6, fontSize: 11.5 }}>
-          {!project ? t("setup.needProject") : loaded ? t("setup.loaded", { id: loaded }) : t("setup.notLoaded")}
+          {loaded ? t("setup.loaded", { id: loaded }) : project ? t("setup.notLoaded") : null}
           {busy === "load" ? <> · {t("setup.loading")}</> : null}
         </div>
       </section>

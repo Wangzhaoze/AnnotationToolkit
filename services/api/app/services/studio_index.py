@@ -305,7 +305,8 @@ def _jumps(tid: str, t: dict, rows: list[tuple[int, dict]]) -> list[dict]:
     yaw, size, place = [], [], []
     previous = None
     for i, r in rows:
-        if previous is not None and i - previous[0] <= 2:
+        # Two boxes of one track in the same frame are compared with the frame before, not each other.
+        if previous is not None and 0 < i - previous[0] <= 2:
             j, p = previous
             if abs(r['s'][0] - p['s'][0]) > max(0.3, 0.15 * p['s'][0]) or abs(r['s'][1] - p['s'][1]) > max(0.25, 0.2 * p['s'][1]):
                 size.append(i)
@@ -314,7 +315,8 @@ def _jumps(tid: str, t: dict, rows: list[tuple[int, dict]]) -> list[dict]:
                 yaw.append(i)
             if r.get('w') and p.get('w') and math.dist(r['w'][:2], p['w'][:2]) / (i - j) > step_limit:
                 place.append(i)
-        previous = (i, r)
+        if previous is None or i != previous[0]:
+            previous = (i, r)
     out = []
     if yaw:
         out.append(dict(rule='yaw_jump', track_id=tid, frames=yaw, class_name=t['class_name'],

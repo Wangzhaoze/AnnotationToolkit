@@ -24,7 +24,7 @@ export default function RadarView() {
   }, [s.sid, s.frame, radar?.available]);
   return (
     <div className="viewport" style={{ display: "grid", placeItems: "center" }}>
-      {src ? <img src={src} alt="" style={{ maxWidth: "100%", maxHeight: "100%", imageRendering: "pixelated" }} /> : <div className="empty">{t("radar.none")}</div>}
+      {src ? <img src={src} alt="" style={{ maxWidth: "100%", maxHeight: "100%", imageRendering: "pixelated" }} /> : <div className="empty" />}
       <div className="overlay-info mono">
         <span>{t("radar.title")}</span>
         {radar?.delta_ms != null ? <span>Δt {radar.delta_ms.toFixed(1)} ms</span> : null}

@@ -30,7 +30,6 @@ export default function HistoryPanel() {
         </div>
       ) : null}
       <div className="panel-body">
-        {!s.history.length ? <div className="empty">{t("h.empty")}</div> : null}
         {s.history.map((h) => {
           const undone = h.status === "undone";
           const range = h.frames.length ? `${h.frames[0] + 1}${h.frames.length > 1 ? `–${h.frames[h.frames.length - 1] + 1} (${h.frames.length})` : ""}` : "";

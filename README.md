@@ -126,8 +126,27 @@ panels). It talks to the API through `/api` (nginx in the `studio` / `studio-edi
 containers); its review and editing endpoints are `/studio/*` in
 `services/api/app/routers/studio.py`.
 
-- **Project & dataset**: click the breadcrumb in the top bar (or start without a loaded
-  dataset) to open or create a project folder and load a dataset scene.
+- **Data and annotations** are separate entries in the top bar. *Data* (dataset and scene,
+  read-only sensor data) opens or creates the project folder and loads a scene. *Annotations*
+  (the active annotation layer) exports and imports the whole scene as **one tracklist CSV**:
+  *Export CSV* downloads every saved box (in edit mode unsaved changes are saved first; also in
+  the command palette), *Import CSV* replaces the scene's annotations with a CSV after backing
+  up the current ones (same backup and history archive as *Publish*; every window reloads).
+  One row per box (`services/api/app/services/studio_tracklist.py`):
+
+  | column | |
+  |---|---|
+  | `scene`, `timestamp` | scene name and LiDAR time (unix s); checked on import when present |
+  | `frame_index` | 0-based frame |
+  | `track_id`, `class` | object ID; car, van, truck, bus, pedestrian, bicycle, motorcycle |
+  | `x`, `y`, `z` | box centre in that frame's LiDAR frame (m) |
+  | `length`, `width`, `height` | box size (m), length along the heading |
+  | `yaw`, `pitch`, `roll` | radians |
+  | `score`, `motion`, `motion_source`, `source`, `box_id` | detector score, static / dynamic / uncertain, `manual` when set by hand, detected / manual / interpolated / predicted, box ID |
+
+  Import needs `frame_index`, `track_id`, `class` and `x` .. `yaw`; it refuses unknown classes,
+  two boxes of one track in a frame, frames outside the scene and timestamps of another scene.
+  API: `GET /studio/{sid}/tracklist.csv`, `POST /studio/{sid}/tracklist?name=<file>` (CSV body).
 - **View / edit mode**: the toggle at the top right (`Ctrl+E`, shared by all windows). View
   mode shows the latest annotations and refuses every change (no gizmo, read-only three-view
   and track detail); only edit mode changes annotations.
@@ -151,6 +170,24 @@ containers); its review and editing endpoints are `/studio/*` in
   tracks, heading flips, yaw / size / position jumps, weak point support, short tracks,
   unsupported fills, class flicker). Static objects are not judged by the camera (occlusion
   misleads it).
+- **Detection & tracking** (panel of the same name): four separate steps with editable
+  settings, kept per sequence in `annotations/<seq>/pipeline/state.json`.
+  *Detection* runs every enabled model on every frame and keeps all its boxes (score >= 0.1)
+  with the LiDAR returns inside them (`detection_runs/<scene>/<run>/raw`), so the later steps
+  re-run without inference. Per model: which model classes become which annotation class, the
+  box score threshold and the track peak score (defaults: PV-RCNN KITTI car / pedestrian /
+  bicycle, boxes >= 0.5, tracks with a box >= 0.6; VoxelNeXt nuScenes truck -> van / bus /
+  motorcycle, boxes >= 0.3, tracks with a box >= 0.5). *Filter*: range,
+  minimum returns, class competition within a model (nuScenes `car` beats `truck` on the same
+  object) and overlaps between models (later model or higher score); *Preview* counts what
+  passes. *Tracking* only links boxes into track IDs (map-frame assignment, a predicted
+  position only gates it) and gives every track one size (median of its highest-score boxes);
+  boxes are never moved, turned, filled or interpolated, and tracks shorter than *min frames*
+  or without a box above the track peak score are dropped. The result is staged, not shown;
+  *Publish* zips the active layer chain, layer pointers and Studio history
+  (`backups/<scene>_before_<run>_<time>.zip`), moves the history to
+  `annotations/<seq>/studio_archive/` and makes the result the active layer. A camera review
+  only applies to the layer it analysed.
 - **Object-level editing**: one track ID is one object. Class and size always apply to every
   frame of the track; position and heading apply to the current frame, unless the object is
   static. Gizmo, three-view drag handles, keyboard nudges, fit-to-points, auto-yaw.

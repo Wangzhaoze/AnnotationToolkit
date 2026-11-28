@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { DockviewReact, type DockviewApi, type DockviewReadyEvent, type IDockviewPanelHeaderProps, type IDockviewPanelProps } from "dockview-react";
 import {
-  AlertTriangle, AppWindow, Box, ChevronDown, ChevronRight, Command, Eye, Keyboard, Languages, LayoutDashboard, Loader2, Moon, PenLine, Sun, X,
+  AlertTriangle, AppWindow, Box, ChevronDown, ChevronRight, Command, Database, Eye, Keyboard, Languages, LayoutDashboard, Loader2, Moon, PenLine, Sun, Tags, X,
 } from "lucide-react";
 import CommandPalette from "./CommandPalette";
 import ErrorBoundary from "./ErrorBoundary";
 import ProjectSetup from "./components/ProjectSetup";
+import AnnotationFiles from "./components/AnnotationFiles";
 import { LAYOUT_KEY, PANELS, applyPreset, isPreset, openPanel } from "./layout";
 import { SHORTCUTS, installShortcuts } from "./shortcuts";
 import { init, pendingCount, setMode, setView, toast, useI18n, useStudio } from "./store";
@@ -44,6 +45,7 @@ export default function App() {
   const [layoutMenu, setLayoutMenu] = useState(false);
   const [windowMenu, setWindowMenu] = useState(false);
   const [setup, setSetup] = useState(false);
+  const [annotations, setAnnotations] = useState(false);
   const [openIds, setOpenIds] = useState<string[]>([]);
 
   useEffect(() => { void init(); }, []);
@@ -99,15 +101,14 @@ export default function App() {
     if (!(await openWindow(url, target))) toast(t("win.blocked"), "error");
   };
   const openProblems = s.objects.filter((o) => o.status === "open").length + s.cases.filter((c) => c.status === "pending").length;
-  const rail = useMemo(() => ["tracks", "detail", "history", "automation", "viewport", "bev", "camera", "editor", "radar"], []);
+  const rail = useMemo(() => ["tracks", "detail", "history", "automation", "pipeline", "viewport", "bev", "camera", "editor", "radar"], []);
 
   if (s.status === "error") {
     if (s.needsProject) {
       return (
         <div className="loading-screen">
           <div className="sheet">
-            <h3>{t("setup.title")}</h3>
-            <p className="muted" style={{ marginTop: 0 }}>{t("app.noSequence")}</p>
+            <h3>{t("data.title")}</h3>
             <ProjectSetup />
           </div>
         </div>
@@ -129,16 +130,18 @@ export default function App() {
     <div className="app">
       <header className="topbar">
         <div className="brand"><span className="brand-mark"><Box size={14} /></span> Annotation Studio</div>
-        <div className="crumb click" role="button" tabIndex={0} title={t("setup.open")} onClick={() => setSetup(true)}>
+        <div className="crumb click" role="button" tabIndex={0} title={t("data.title")} onClick={() => setSetup(true)}>
           {s.session ? (
-            <>
-              <span>RaDelft</span><ChevronRight size={12} /><b>{s.session.sequence.name}</b><ChevronRight size={12} />
-              <span className="mono" title={t("top.writeLayer")}>{s.session.layers.active}</span>
-            </>
+            <><Database size={13} /><span>RaDelft</span><ChevronRight size={12} /><b>{s.session.sequence.name}</b></>
           ) : <span className="row"><Loader2 size={13} className="spin" /> {t("app.loadingSeq")}</span>}
         </div>
+        {s.session ? (
+          <div className="crumb click" role="button" tabIndex={0} title={t("ann.title")} onClick={() => setAnnotations(true)}>
+            <Tags size={13} /><span className="mono ellipsis">{s.session.layers.active ?? "—"}</span>
+          </div>
+        ) : null}
         <span className="spacer" />
-        <div className="seg mode-toggle" title={t("mode.tip")}>
+        <div className="seg mode-toggle" title="Ctrl+E">
           <button className={s.mode === "view" ? "on" : ""} onClick={() => setMode("view")}><Eye size={13} /> {t("mode.view")}</button>
           <button className={s.mode === "edit" ? "on edit" : ""} onClick={() => setMode("edit")}><PenLine size={13} /> {t("mode.edit")}</button>
         </div>
@@ -170,7 +173,6 @@ export default function App() {
               {otherPorts.length ? <div className="divider" /> : null}
               <button onClick={() => { void open(sameOriginUrl("edit", "dual-edit"), "studio-edit"); setWindowMenu(false); }}>{t("win.openEdit")}</button>
               <button onClick={() => { void open(sameOriginUrl("view", "dual-view"), "studio-view"); setWindowMenu(false); }}>{t("win.openView")}</button>
-              <div className="menu-note">{t("win.note", { name: WINDOW_NAME })}</div>
             </div>
           ) : null}
         </div>
@@ -217,7 +219,7 @@ export default function App() {
         {changes ? <span className="warn">{t("status.unsavedN", { n: changes })}</span> : null}
         <span className="grow" />
         {s.peers.length ? <span className="peers" title={s.peers.map((p) => p.name).join(", ")}>{t("win.synced", { n: s.peers.length + 1 })} · {WINDOW_NAME}</span> : null}
-        {s.session?.review ? <span>{t("status.review", { run: s.session.review.run_id })}</span> : null}
+        {s.session?.review?.bound ? <span>{t("status.review", { run: s.session.review.run_id })}</span> : null}
         <span>{t("status.pending", { n: openProblems })}</span>
         <span className={`mode-pill ${s.mode}`}>{t(s.mode === "edit" ? "mode.edit" : "mode.view")}</span>
         <span>{t("status.autosave")} <button className="btn sm ghost" style={{ height: 18 }} onClick={() => setView({ autoSave: !s.view.autoSave })}>{s.view.autoSave ? t("common.on") : t("common.off")}</button></span>
@@ -227,8 +229,16 @@ export default function App() {
       {setup ? (
         <div className="modal-backdrop" onClick={() => setSetup(false)}>
           <div className="sheet" onClick={(e) => e.stopPropagation()}>
-            <h3>{t("setup.title")}</h3>
+            <h3>{t("data.title")}</h3>
             <ProjectSetup onDone={() => setSetup(false)} />
+          </div>
+        </div>
+      ) : null}
+      {annotations ? (
+        <div className="modal-backdrop" onClick={() => setAnnotations(false)}>
+          <div className="sheet" onClick={(e) => e.stopPropagation()}>
+            <h3>{t("ann.title")}</h3>
+            <AnnotationFiles />
           </div>
         </div>
       ) : null}

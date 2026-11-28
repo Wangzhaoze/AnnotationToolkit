@@ -117,7 +117,7 @@ export default function TrackList() {
           <option value="first">{t("tl.sortFirst")}</option>
           <option value="id">{t("tl.sortId")}</option>
         </select>
-        {s.mode === "edit" ? <button className="btn sm primary" title={t("tl.newTip")} onClick={addNewObject}><Plus size={13} /> {t("tl.new")}</button> : null}
+        {s.mode === "edit" ? <button className="btn sm primary" title="N" onClick={addNewObject}><Plus size={13} /> {t("tl.new")}</button> : null}
       </div>
       <div className="panel-toolbar filters">
         <div className="seg">
@@ -152,7 +152,6 @@ export default function TrackList() {
         </div>
       </div>
       <div className="panel-body" ref={body} onScroll={(e) => setScroll((e.target as HTMLDivElement).scrollTop)}>
-        {!rows.length ? <div className="empty">{t("tl.empty")}</div> : null}
         <div style={{ height: rows.length * ROW, position: "relative" }}>
           {rows.slice(start, end).map((r, k) => {
             const top = (start + k) * ROW;

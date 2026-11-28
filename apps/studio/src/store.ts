@@ -248,6 +248,7 @@ startSync({
     else {
       invalidateAnnotations();
       void followSequence();
+      void refreshSession();
     }
     const s = get();
     if (s.sid && (!frames || frames.includes(s.frame))) void loadFrame(s.frame);
@@ -255,6 +256,9 @@ startSync({
   peersChanged: (peers) => set({ peers }),
   peerLeft: (id) => {
     if (get().playOwner === id) set({ playing: false, playOwner: null });
+  },
+  published: (sid) => {
+    if (get().sid === sid) void afterPublish(false);
   },
 });
 
@@ -1166,6 +1170,43 @@ export async function afterStaticPin(result: { action_id: string; frames: number
   await reloadFrame(result.frames);
   await refreshAggregates();
   toast(tr("toast.staticPinned", { n: result.frames.length }), "ok", { label: tr("toast.undoBtn"), run: () => void undoAction(result.action_id) });
+}
+
+/** Download every saved box of the scene as one CSV; in edit mode unsaved changes are saved first. */
+export async function exportTracklist() {
+  const s = get();
+  if (!s.sid) return;
+  if (hasPending(s)) {
+    if (s.mode === "edit") await saveDrafts({ quiet: true });
+    else toast(tr("toast.exportUnsaved"));
+  }
+  const link = document.createElement("a");
+  link.href = api.tracklistUrl(s.sid);
+  link.download = "";
+  link.click();
+}
+
+/** Replace the scene's annotations with a tracklist CSV (the server backs up the current ones first). */
+export async function importTracklist(file: File) {
+  const s = get();
+  if (!s.sid || !canEdit() || !window.confirm(tr("ann.importConfirm", { file: file.name }))) return null;
+  return api.importTracklist(s.sid, await file.text(), file.name);
+}
+
+/** The active layer was replaced by a published tracking result: start over on it (``tell``: and in the other windows). */
+export async function afterPublish(tell = true) {
+  resetSequence();
+  await refreshSession();
+  if (tell) afterWrite(null);
+  await Promise.all([refreshAggregates(), loadFrame(get().frame)]);
+}
+
+/** Layers and camera review of the open sequence (they change when a tracking result is published). */
+async function refreshSession() {
+  const sid = get().sid;
+  if (!sid) return;
+  const session = await api.session(sid).catch(() => null);
+  if (session && get().sid === sid) set({ session });
 }
 
 /** A new object in this frame with its own one-frame track ID (for missed detections). */

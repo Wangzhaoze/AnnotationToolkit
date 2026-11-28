@@ -27,6 +27,8 @@ export interface Session {
   layers: { active: string | null; chain: string[] };
   review: null | {
     run_id: string; input_layer: string; analysis_version: string; complete: boolean; prompts: string[];
+    /** Whether the review describes the active layer (it analysed one of the layers now shown). */
+    bound: boolean;
     limits: Record<string, number>;
   };
   poses: boolean;
@@ -301,4 +303,57 @@ export interface Job {
   start_frame: number;
   end_frame: number;
   error?: string | null;
+}
+
+export interface PipelineRoute {
+  id: string;
+  model: string;
+  enabled: boolean;
+  /** Model class -> annotation class; classes not listed are dropped. */
+  classes: Record<string, string>;
+  min_score: number;
+  track_min_score: number;
+}
+
+export interface PipelineSettings {
+  detection: { routes: PipelineRoute[] };
+  filter: { min_range_m: number; max_range_m: number; min_points: number; class_competition: boolean; overlap: "priority" | "score"; overlap_ratio: number };
+  tracking: { association_m: number; max_gap_frames: number; min_frames: number; size_top_k: number; cross_class: boolean };
+}
+
+export interface PipelineJob {
+  kind: "detect" | "track" | "publish" | "import";
+  status: "running" | "done" | "failed" | "cancelled";
+  done: number;
+  total: number;
+  started: string;
+  finished?: string;
+  error: string | null;
+  run_id?: string;
+  model?: string;
+  file?: string;
+}
+
+export interface PipelineStatus {
+  settings: PipelineSettings;
+  detection: null | { run_id: string; frames: number; created?: string; models: Record<string, { frames: number; complete: boolean }> };
+  tracking: null | {
+    run_id: string; status: string | null; created?: string; detection_run?: string;
+    totals?: { tracks: number; boxes: number; candidates: number };
+    classes?: Record<string, { tracks: number; boxes: number }>;
+    dropped?: Record<string, number>;
+    motion?: Record<string, number>;
+  };
+  job: PipelineJob | null;
+  active_layer: string | null;
+  published: { run_id: string; at: string; replaced: string | null; backup: string; source?: "csv"; file?: string }[];
+  raw_floor: number;
+  labels: string[];
+}
+
+export interface PipelinePreview {
+  detection_run: string;
+  boxes: number;
+  classes: Record<string, number>;
+  removed: Record<string, number>;
 }

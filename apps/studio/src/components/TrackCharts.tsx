@@ -137,20 +137,16 @@ export function StaticFill({ tid }: { tid: string }) {
   const pin = useStudio((s) => s.trackEdits[tid]?.motion);
   const { t } = useI18n();
   if (!pin?.static) return null;
-  if (pin.spanLoading && !pin.fill) return <span className="hint row"><Loader2 size={11} className="spin" /> {t("tr.fillLoading")}</span>;
-  if (pin.spanError) return <span className="hint" style={{ color: CATEGORY_COLORS.problem }}>{t("tr.fillError", { msg: pin.spanError })}</span>;
+  if (pin.spanLoading && !pin.fill) return <Loader2 size={12} className="spin" />;
+  if (pin.spanError) return <span className="chip" style={{ color: CATEGORY_COLORS.problem }}>{pin.spanError}</span>;
   const fill = pin.fill ?? [];
   const overlaps = Object.entries(pin.overlaps ?? {});
-  const runs = (frames: number[]) => frameRuns(frames);
   return (
-    <div className="static-fill">
-      <span>{pin.spanLoading ? <Loader2 size={11} className="spin" /> : null} {fill.length ? t("tr.fillN", { n: fill.length, list: runs(fill) }) : t("tr.fillNone")}</span>
-      {pin.hidden ? <span className="hint">{t("tr.fillHidden", { n: pin.hidden })}</span> : null}
-      {overlaps.length ? (
-        <span className="hint" style={{ color: CATEGORY_COLORS.missing }}>
-          {t("tr.fillOverlap", { list: overlaps.map(([id, frames]) => `${id} (${frames.length})`).join(", ") })}
-        </span>
-      ) : null}
+    <div className="static-fill row chips">
+      {pin.spanLoading ? <Loader2 size={11} className="spin" /> : null}
+      <span className="chip" title={frameRuns(fill)}>{t("tr.fillN", { n: fill.length })}</span>
+      {pin.hidden ? <span className="chip">{t("tr.fillHidden", { n: pin.hidden })}</span> : null}
+      {overlaps.map(([id, frames]) => <span key={id} className="chip mono" style={{ color: CATEGORY_COLORS.missing }}>{id} ×{frames.length}</span>)}
     </div>
   );
 }

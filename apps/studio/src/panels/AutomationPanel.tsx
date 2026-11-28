@@ -2,7 +2,7 @@ import { Fragment, useEffect, useState } from "react";
 import { Anchor, Bot, CheckCheck, Cpu, Layers3, Loader2, Play, ScanSearch, X } from "lucide-react";
 import { api } from "../lib/api";
 import { CATEGORY_COLORS, className, classColor, fixed } from "../lib/labels";
-import type { EvalResult, Job, ModelProfile } from "../lib/types";
+import type { EvalResult, ModelProfile } from "../lib/types";
 import { adoptProposal, afterStaticPin, canEdit, currentBoxes, select, setState, toast, useI18n, useStudio } from "../store";
 
 type StaticPlan = { tracks: number; boxes: number; filled: number; overlaps: number };
@@ -32,15 +32,13 @@ function StaticPins() {
   return (
     <div className="section">
       <h4><Anchor size={12} /> {t("auto.static")}</h4>
-      <p className="muted" style={{ marginTop: 0 }}>{t("auto.staticHint")}</p>
-      {plan ? <div className="static-fill" style={{ marginBottom: 8 }}>{t("auto.staticPlan", { n: plan.tracks, b: plan.boxes, f: plan.filled, o: plan.overlaps })}</div> : null}
+      {plan ? <div className="row chips" style={{ marginBottom: 8 }}>{t("auto.staticPlan", { n: plan.tracks, b: plan.boxes, f: plan.filled, o: plan.overlaps })}</div> : null}
       <div className="row">
         <button className="btn sm" disabled={!!busy} onClick={() => void run("plan")}>{busy === "plan" ? <Loader2 size={12} className="spin" /> : <ScanSearch size={12} />} {t("auto.staticPreview")}</button>
         <button className="btn sm primary" disabled={!plan || !!busy || s.mode !== "edit"} onClick={() => void run("apply")}>
           {busy === "apply" ? <Loader2 size={12} className="spin" /> : <Anchor size={12} />} {t("auto.staticApply")}
         </button>
       </div>
-      {busy ? <div className="hint" style={{ marginTop: 6 }}>{t("auto.staticSlow")}</div> : null}
     </div>
   );
 }
@@ -55,8 +53,6 @@ export default function AutomationPanel() {
   const [detecting, setDetecting] = useState(false);
   const [checks, setChecks] = useState<{ frame: number; rows: { id: string; track: string | null; cls: string; r: EvalResult | null }[] } | null>(null);
   const [checking, setChecking] = useState(false);
-  const [job, setJob] = useState<Job | null>(null);
-  const [range, setRange] = useState<[number, number]>([1, s.session?.sequence.total_frames ?? 1]);
 
   useEffect(() => {
     api.models(sid).then((r) => {
@@ -65,12 +61,6 @@ export default function AutomationPanel() {
       setModel((m) => m || usable.find((p) => p.id.endsWith("pv_rcnn_kitti"))?.id || usable[0]?.id || "");
     }).catch(() => setModels([]));
   }, [sid]);
-
-  useEffect(() => {
-    if (!job || ["completed", "failed", "cancelled"].includes(job.status)) return;
-    const timer = window.setInterval(() => api.job(job.id).then(setJob).catch(() => undefined), 1500);
-    return () => window.clearInterval(timer);
-  }, [job]);
 
   const proposals = s.proposals[s.frame] || [];
   const detect = async () => {
@@ -102,15 +92,6 @@ export default function AutomationPanel() {
     setChecking(false);
   };
 
-  const startTracking = async () => {
-    if (!window.confirm(t("auto.trackConfirm"))) return;
-    try {
-      setJob(await api.startTracking({ sequence_id: sid, start_frame: range[0] - 1, end_frame: range[1] - 1, method: "lidar_only", input_score_threshold: 0.5 }));
-    } catch (e) {
-      toast(t("auto.startFailed", { msg: (e as Error).message }), "error");
-    }
-  };
-
   const layers = s.session?.layers;
   return (
     <div className="panel">
@@ -128,7 +109,6 @@ export default function AutomationPanel() {
               <span className="mono">{threshold.toFixed(2)}</span>
             </div>
             <button className="btn primary" disabled={!model || detecting} onClick={() => void detect()}>{detecting ? <Loader2 size={13} className="spin" /> : <Cpu size={13} />} {t("auto.run", { n: s.frame + 1 })}</button>
-            <p className="faint" style={{ margin: 0, fontSize: 11 }}>{t("auto.hint")}</p>
           </div>
           {proposals.length ? (
             <div style={{ marginTop: 8 }}>
@@ -150,7 +130,6 @@ export default function AutomationPanel() {
 
         <div className="section">
           <h4><Bot size={12} /> {t("auto.recheck")}</h4>
-          <p className="faint" style={{ margin: "0 0 8px", fontSize: 11 }}>{t("auto.recheckHint")}</p>
           <button className="btn" disabled={checking || !s.session?.review} onClick={() => void recheck()}>{checking ? <Loader2 size={13} className="spin" /> : <Play size={13} />} {t("auto.recheckRun", { n: currentBoxes(s).length })}</button>
           {checks && checks.frame === s.frame ? (
             <div style={{ marginTop: 8 }}>
@@ -179,25 +158,8 @@ export default function AutomationPanel() {
             {layers?.chain.slice(1).map((l, i) => <Fragment key={l}><dt>{t("auto.parent", { n: i + 1 })}</dt><dd>{l}</dd></Fragment>)}
             <dt>{t("auto.review")}</dt><dd>{s.session?.review ? `${s.session.review.run_id} · ${s.session.review.analysis_version}` : "—"}</dd>
           </dl>
-          <p className="faint" style={{ fontSize: 11, marginBottom: 0 }}>{t("auto.layersHint")}</p>
         </div>
 
-        <div className="section">
-          <h4><Play size={12} /> {t("auto.tracking")}</h4>
-          <div className="row">
-            <input className="input mono" style={{ width: 80 }} type="number" value={range[0]} onChange={(e) => setRange([Number(e.target.value), range[1]])} onKeyDown={(e) => e.stopPropagation()} />
-            <span className="faint">–</span>
-            <input className="input mono" style={{ width: 80 }} type="number" value={range[1]} onChange={(e) => setRange([range[0], Number(e.target.value)])} onKeyDown={(e) => e.stopPropagation()} />
-            <button className="btn sm" onClick={() => void startTracking()}>{t("auto.start")}</button>
-          </div>
-          {job ? (
-            <div style={{ marginTop: 8 }}>
-              <div className="row"><span className="grow">{job.task_name} · {job.status}</span><span className="mono">{(job.progress * 100).toFixed(0)}%</span></div>
-              <div className="progress" style={{ marginTop: 4 }}><span style={{ width: `${job.progress * 100}%` }} /></div>
-              <p className="muted" style={{ fontSize: 11 }}>{job.error ?? job.message}</p>
-            </div>
-          ) : null}
-        </div>
       </div>
     </div>
   );

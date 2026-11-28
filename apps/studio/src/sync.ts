@@ -22,7 +22,8 @@ export type SyncMessage =
   | { t: "invalidate"; from: string; frames: number[] | null }
   | { t: "ready"; from: string; frame: number }
   | { t: "ping"; from: string; name: string }
-  | { t: "bye"; from: string };
+  | { t: "bye"; from: string }
+  | { t: "published"; from: string; sid: string; run: string };
 
 type Handlers = {
   snapshot: () => Record<string, unknown>;
@@ -30,6 +31,8 @@ type Handlers = {
   invalidate: (frames: number[] | null) => void;
   peersChanged: (peers: { id: string; name: string }[]) => void;
   peerLeft: (id: string) => void;
+  /** The server made a new tracking result the active layer. */
+  published: (sid: string) => void;
 };
 
 const peers = new Map<string, { name: string; seen: number }>();
@@ -90,6 +93,7 @@ function handle(msg: SyncMessage) {
     shown.set(msg.from, msg.frame);
   } else if (msg.t === "ping") notePeer(msg.from, msg.name);
   else if (msg.t === "bye") dropPeer(msg.from);
+  else if (msg.t === "published") h.published(msg.sid);
 }
 
 function connect() {

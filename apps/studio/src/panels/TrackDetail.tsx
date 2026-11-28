@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  Anchor, Check, CheckCheck, CircleSlash, GitMerge, Loader2, Move, PenLine, Plus, Ruler, Save, Spline, Trash2, Undo2,
+  Anchor, Check, CheckCheck, CircleSlash, GitMerge, Loader2, Move, Plus, Ruler, Save, Spline, Trash2, Undo2,
 } from "lucide-react";
 import { api } from "../lib/api";
 import { deg, dist2, rad, wrapAngle } from "../lib/geometry";
-import { CATEGORY_COLORS, CLASS_ORDER, className, classColor, fixed, issueExplain, issueName, pct, reasonText, stageName } from "../lib/labels";
+import { CATEGORY_COLORS, CLASS_ORDER, className, classColor, fixed, issueName, pct, stageName } from "../lib/labels";
 import type { EvalResult, TrackDetail as Detail } from "../lib/types";
 import {
-  addBox, apply, canEdit, currentBoxes, decideObject, deleteBox, editState, openCase, pinTrack, revertTrack, saveTrack, setFrame, setMode, setStatic,
+  addBox, apply, canEdit, currentBoxes, decideObject, deleteBox, editState, openCase, pinTrack, revertTrack, saveTrack, setFrame, setStatic,
   setTrackEdit, trackActionState, unifySize, updateBox, useI18n, useStudio, withLabel,
 } from "../store";
 import NumField from "../components/NumField";
@@ -15,10 +15,10 @@ import { HeadingSpark, StaticFill, TrackStrip } from "../components/TrackCharts"
 import { MotionIcon } from "./TrackList";
 import { pose, worldQuatToYaw, worldToLidar } from "../lib/geometry";
 
-function Section({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
+function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="section">
-      <h4>{title}{hint ? <span className="faint" style={{ textTransform: "none", letterSpacing: 0 }}> · {hint}</span> : null}</h4>
+      <h4>{title}</h4>
       {children}
     </div>
   );
@@ -59,25 +59,21 @@ function Problems({ detail }: { detail: Detail }) {
     return [...byType.entries()];
   }, [detail]);
   const status = (open: boolean) => <span className={`edit-mark ${open ? "edited" : "resolved"}`}>{t(open ? "issue.pending" : "issue.resolved")}</span>;
-  if (!detail.checks.length && (!camera.length || !detail.camera_checks)) {
-    return <div className="muted">{detail.camera_checks ? t("dt.noProblems") : t("dt.noProblemsStatic")}</div>;
-  }
+  if (!detail.checks.length && (!camera.length || !detail.camera_checks)) return <div className="muted">{t("dt.noProblems")}</div>;
   return (
     <div className="col" style={{ gap: 8 }}>
       {detail.checks.map((c) => (
         <div key={c.id} className="card issue" style={{ borderLeftColor: c.status === "pending" ? CATEGORY_COLORS.lidar : CATEGORY_COLORS.decided }}>
-          <h5><span style={{ color: CATEGORY_COLORS.lidar }}>{issueName(c.rule, lang)}</span><span className="grow" />{status(c.status === "pending")}</h5>
-          <p>{issueExplain(c.rule, lang)}{c.merge_into ? <> <b>→ {c.merge_into}</b></> : null}</p>
+          <h5><span style={{ color: CATEGORY_COLORS.lidar }}>{issueName(c.rule, lang)}</span>{c.merge_into ? <span className="mono">→ {c.merge_into}</span> : null}<span className="grow" />{status(c.status === "pending")}</h5>
           <FrameChips frames={c.frames} />
         </div>
       ))}
       {detail.camera_checks ? camera.map(([type, g]) => (
         <div key={type} className="card issue" style={{ borderLeftColor: g.open ? CATEGORY_COLORS.problem : CATEGORY_COLORS.decided }}>
           <h5><span style={{ color: CATEGORY_COLORS.problem }}>{issueName(type, lang)}</span><span className="faint"> ×{g.frames.length}</span><span className="grow" />{status(g.open > 0)}</h5>
-          <p>{issueExplain(type, lang)}</p>
           <FrameChips frames={g.frames} />
         </div>
-      )) : <div className="hint-box">{t("dt.cameraOff")}</div>}
+      )) : null}
     </div>
   );
 }
@@ -109,7 +105,6 @@ function CameraEvidence({ tid }: { tid: string }) {
         <>
           <div className="row"><b style={{ color: CATEGORY_COLORS.problem }}>{issue.issue_types.map((x) => issueName(x, lang)).join(" / ")}</b><span className="grow" /><span className="faint">{t("dt.thisFrame")}</span></div>
           {issue.mask_ratio != null ? <div className="muted" style={{ fontSize: 11.5 }}>{t("m.maskRatio")} {pct(issue.mask_ratio)} · {t("m.coverage")} {pct(issue.coverage)} · {className(issue.camera_class, lang) || "—"} {fixed(issue.camera_score)}</div> : null}
-          {issue.reasons?.length ? <div className="muted" style={{ fontSize: 11.5 }}>{issue.reasons.map((x) => reasonText(x, lang)).join("；")}</div> : null}
           <img className="evidence" style={{ marginTop: 6 }} src={api.evidenceUrl(s.sid!, issue.id)} alt="" onClick={() => setBig(true)} loading="lazy" />
           {big ? <div className="modal-backdrop" onClick={() => setBig(false)} style={{ placeItems: "center", paddingTop: 0 }}><img className="lightbox" src={api.evidenceUrl(s.sid!, issue.id, false)} alt="" /></div> : null}
         </>
@@ -168,7 +163,7 @@ export default function TrackDetail() {
   }, [tid, obj?.motion, !!te?.motion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const missing = a.missing ?? (!tid && s.activeCase?.kind === "missing" ? s.activeCase : null);
-  if (!tid && !missing) return <div className="panel"><div className="empty">{t("dt.empty")}<br /><span className="faint">{t("dt.emptyHint")}</span></div></div>;
+  if (!tid && !missing) return <div className="panel"><div className="empty" /></div>;
 
   const cls = te?.class_name ?? box?.class_name ?? detail?.class_name ?? missing?.class_name ?? "car";
   const size = te?.size ?? box?.size ?? (detail?.boxes.length ? { x: detail.boxes[0].s[0], y: detail.boxes[0].s[1], z: detail.boxes[0].s[2] } : null);
@@ -216,23 +211,17 @@ export default function TrackDetail() {
               {detail ? <span className="chip mono">{t("tr.span", { a: detail.first + 1, b: detail.last + 1, n: detail.count })}</span> : null}
             </div>
           ) : null}
-          {!edit ? (
-            <div className="hint-box row" style={{ marginTop: 8 }}>
-              <span className="grow">{t("dt.viewHint")}</span>
-              <button className="btn sm" onClick={() => setMode("edit")}><PenLine size={12} /> {t("mode.edit")}</button>
-            </div>
-          ) : null}
         </div>
 
         <Section title={t("dt.problems")}>
-          {detail ? <Problems detail={detail} /> : missing ? <p className="muted" style={{ margin: 0 }}>{issueExplain("missing_3d_candidate", lang)}</p> : null}
+          {detail ? <Problems detail={detail} /> : missing ? <span className="chip">{issueName("missing_3d_candidate", lang)}</span> : null}
           {missing && !tid && edit ? <button className="btn sm primary" style={{ marginTop: 6 }} onClick={() => void openCase(missing)}><Plus size={12} /> {t("dt.addMissing")}</button> : null}
           {tid ? <CameraEvidence tid={tid} /> : null}
         </Section>
 
         {tid ? (
           <>
-            <Section title={t("tr.rowClass")} hint={t("dt.everyFrame")}>
+            <Section title={t("tr.rowClass")}>
               <div className="row chips">
                 {CLASS_ORDER.map((c) => (
                   <button key={c} disabled={!edit} className={`chip click ${cls === c ? "on" : ""}`} onClick={() => c !== cls && setTrackEdit(tid, { class_name: c })}>
@@ -242,7 +231,7 @@ export default function TrackDetail() {
               </div>
             </Section>
 
-            <Section title={t("dt.size")} hint={t("dt.everyFrame")}>
+            <Section title={t("dt.size")}>
               {size ? (
                 <div className="num-grid">
                   <NumField label="L" value={size.x} step={0.02} disabled={!edit} onChange={(v) => setSize("x", v)} />
@@ -250,26 +239,25 @@ export default function TrackDetail() {
                   <NumField label="H" value={size.z} step={0.02} disabled={!edit} onChange={(v) => setSize("z", v)} />
                 </div>
               ) : null}
-              <button className="btn sm" style={{ marginTop: 6 }} disabled={!edit || !detail} title={t("tr.unifyTip")} onClick={() => unifySize(tid)}><Ruler size={12} /> {t("tr.unify")}</button>
+              <button className="btn sm" style={{ marginTop: 6 }} disabled={!edit || !detail} onClick={() => unifySize(tid)}><Ruler size={12} /> {t("tr.unify")}</button>
             </Section>
 
             <Section title={t("dt.motion")}>
               <div className="row">
                 <span className="seg">
-                  <button disabled={!edit} className={!isStatic ? "on" : ""} title={t("tr.dynamicTip")} onClick={() => isStatic && setStatic(tid, false)}><Move size={12} /> {t("motion.moving")}</button>
-                  <button disabled={!edit} className={isStatic ? "on" : ""} title={t("tr.staticTip")} onClick={() => !isStatic && setStatic(tid, true)}><Anchor size={12} /> {t("motion.static")}</button>
+                  <button disabled={!edit} className={!isStatic ? "on" : ""} onClick={() => isStatic && setStatic(tid, false)}><Move size={12} /> {t("motion.moving")}</button>
+                  <button disabled={!edit} className={isStatic ? "on" : ""} onClick={() => !isStatic && setStatic(tid, true)}><Anchor size={12} /> {t("motion.static")}</button>
                 </span>
                 {obj?.motion === "static" && !te?.motion ? (
-                  <button className="btn sm primary" disabled={!edit} title={t("dt.pinTip")} onClick={() => void pinTrack(tid)}>
+                  <button className="btn sm primary" disabled={!edit} onClick={() => void pinTrack(tid)}>
                     <Anchor size={12} /> {preview?.tid === tid && preview.fill != null && preview.fill >= 0 ? t("dt.pinN", { n: preview.fill }) : t("dt.pin")}
                   </button>
                 ) : null}
               </div>
-              <span className="hint">{t(isStatic ? "dt.staticHint" : "dt.movingHint")}</span>
               <StaticFill tid={tid} />
             </Section>
 
-            <Section title={t("dt.pose")} hint={t(isStatic ? "dt.poseAll" : "dt.poseFrame")}>
+            <Section title={t("dt.pose")}>
               {box ? (
                 <div className="num-grid">
                   <NumField label="X" value={box.center.x} step={0.02} disabled={!edit} onChange={(v) => updateBox(box.id, (b) => ({ center: { ...b.center, x: v } }))} />
@@ -297,9 +285,9 @@ export default function TrackDetail() {
             <Section title={t("dt.actions")}>
               <div className="row chips">
                 {box ? <button className="btn sm" disabled={!edit} onClick={() => deleteBox(box.id)}><Trash2 size={12} /> {t("dt.deleteHere")}</button> : null}
-                {!box && detail ? <button className="btn sm" disabled={!edit || (!before && !after)} title={t("dt.addHereTip")} onClick={addHere}><Plus size={12} /> {t("dt.addHere")}</button> : null}
+                {!box && detail ? <button className="btn sm" disabled={!edit || (!before && !after)} onClick={addHere}><Plus size={12} /> {t("dt.addHere")}</button> : null}
                 {!box && before && after ? (
-                  <button className="btn sm" disabled={!edit} title={t("tr.interpTip")} onClick={interpolate}><Spline size={12} /> {t("dt.interpolateGap", { a: before.frame + 1, b: after.frame + 1 })}</button>
+                  <button className="btn sm" disabled={!edit} onClick={interpolate}><Spline size={12} /> {t("dt.interpolateGap", { a: before.frame + 1, b: after.frame + 1 })}</button>
                 ) : null}
                 {detail ? (
                   <button className="btn sm danger" disabled={!edit} onClick={() => window.confirm(t("confirm.deleteTrack", { id: tid })) && void apply(withLabel("label.deleteTrack", { id: tid }, { kind: "delete_track", track_ops: [{ op: "delete", track_id: tid }], resolve_tracks: [tid] }))}>
@@ -313,7 +301,7 @@ export default function TrackDetail() {
                   {mergeHints.length ? <div className="row chips">{mergeHints.map((m) => <button key={m} className={`chip click mono ${target === m ? "on" : ""}`} onClick={() => setTarget(m)}>{m}</button>)}</div> : null}
                   <div className="row" style={{ flexWrap: "nowrap" }}>
                     <input className="input mono grow" disabled={!edit} placeholder={t("tr.mergePlaceholder")} value={target} onChange={(e) => setTarget(e.target.value)} onKeyDown={(e) => e.stopPropagation()} />
-                    <button className="btn sm" disabled={!edit || !target.trim() || target.trim() === tid} title={t("tr.mergeTip")}
+                    <button className="btn sm" disabled={!edit || !target.trim() || target.trim() === tid}
                       onClick={() => void apply(withLabel("label.merge", { id: tid, target: target.trim() }, { kind: "merge_track", track_ops: [{ op: "relabel", track_id: tid, new_track_id: target.trim(), interpolate_gap: true }] }))}>
                       <GitMerge size={12} /> {t("tr.merge")}
                     </button>
@@ -328,7 +316,7 @@ export default function TrackDetail() {
                       <button className="btn sm ghost" onClick={() => setRange([range[0], s.frame])}>{t("tr.end")}</button>
                     </div>
                     <div className="row chips" style={{ marginTop: 6 }}>
-                      <button className="btn sm" disabled={!edit} title={t("tr.interpTip")} onClick={() => void apply(withLabel("label.interp", { id: tid, a: range[0] + 1, b: range[1] + 1 }, { kind: "interpolate", track_ops: [{ op: "interpolate", track_id: tid, from: range[0], to: range[1] }] }))}><Spline size={12} /> {t("tr.interp")}</button>
+                      <button className="btn sm" disabled={!edit} onClick={() => void apply(withLabel("label.interp", { id: tid, a: range[0] + 1, b: range[1] + 1 }, { kind: "interpolate", track_ops: [{ op: "interpolate", track_id: tid, from: range[0], to: range[1] }] }))}><Spline size={12} /> {t("tr.interp")}</button>
                       <button className="btn sm danger" disabled={!edit} onClick={() => window.confirm(t("tr.confirmDelete", { id: tid, a: range[0] + 1, b: range[1] + 1 })) && void apply(withLabel("label.deleteRange", { id: tid, a: range[0] + 1, b: range[1] + 1 }, { kind: "delete_track", track_ops: [{ op: "delete", track_id: tid, range }] }))}><Trash2 size={12} /> {t("tr.deleteRange")}</button>
                     </div>
                   </details>
@@ -354,15 +342,15 @@ export default function TrackDetail() {
       </div>
 
       <div className="detail-actions">
-        <button className={`btn sm ${a.canSave ? "primary" : ""}`} disabled={!a.canSave} title={t("dt.saveTip")} onClick={() => void saveTrack()}>
+        <button className={`btn sm ${a.canSave ? "primary" : ""}`} disabled={!a.canSave} title="Ctrl+S" onClick={() => void saveTrack()}>
           {a.pending ? <><Save size={13} /> {t("act.save")}</> : <><Check size={13} /> {t("top.saved")}</>}
         </button>
-        <button className="btn sm" disabled={!a.canRevert} title={t("act.revertTip")} onClick={() => void revertTrack()}><Undo2 size={13} /> {t("act.revert")}</button>
+        <button className="btn sm" disabled={!a.canRevert} onClick={() => void revertTrack()}><Undo2 size={13} /> {t("act.revert")}</button>
         <span className="grow" />
-        <button className={`btn sm resolve ${a.doneReady ? "ready" : ""}`} disabled={!a.canDecide} title={t(a.doneReady ? "act.resolveReadyTip" : "act.resolveTip")} onClick={() => void decideObject("resolved")}>
+        <button className={`btn sm resolve ${a.doneReady ? "ready" : ""}`} disabled={!a.canDecide} onClick={() => void decideObject("resolved")}>
           <CheckCheck size={13} /> {a.open ? t("act.resolve") : obj?.status === "resolved" || missing?.status === "done" ? t("act.caseDone") : t("dt.clean")}
         </button>
-        <button className="btn sm" disabled={!a.canDecide} title={t("dt.ignoreTip")} onClick={() => void decideObject("ignored")}><CircleSlash size={13} /> {t("act.ignore")}</button>
+        <button className="btn sm" disabled={!a.canDecide} onClick={() => void decideObject("ignored")}><CircleSlash size={13} /> {t("act.ignore")}</button>
       </div>
     </div>
   );

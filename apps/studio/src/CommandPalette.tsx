@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { DockviewApi } from "dockview-react";
-import { AppWindow, ArrowRight, Box, EyeOff, Focus, Hash, Keyboard, Languages, LayoutDashboard, PenLine, Route, Save, SunMoon, Undo2 } from "lucide-react";
+import { AppWindow, ArrowRight, Box, Download, EyeOff, Focus, Hash, Keyboard, Languages, LayoutDashboard, PenLine, Route, Save, SunMoon, Undo2 } from "lucide-react";
 import { PANELS, applyPreset } from "./layout";
 import { className, issueName } from "./lib/labels";
-import { nextProblem, openCase, openObject, saveTrack, setFrame, setMode, setView, toast, undoAction, useI18n, useStudio } from "./store";
+import { exportTracklist, nextProblem, openCase, openObject, saveTrack, setFrame, setMode, setView, toast, undoAction, useI18n, useStudio } from "./store";
 import { openWindow, sameOriginUrl } from "./sync";
 
 type Item = { id: string; label: string; hint?: string; icon: React.ReactNode; run: () => void };
@@ -38,6 +38,7 @@ export default function CommandPalette({ api, onClose, onHelp }: { api: Dockview
       { id: "mode", label: t(s.mode === "edit" ? "cmd.modeView" : "cmd.modeEdit"), hint: "Ctrl+E", icon: <PenLine size={14} />, run: () => setMode(s.mode === "edit" ? "view" : "edit") },
       { id: "next", label: t("cmd.next"), hint: "]", icon: <ArrowRight size={14} />, run: () => nextProblem(1) },
       { id: "save", label: t("cmd.save"), hint: "Ctrl+S", icon: <Save size={14} />, run: () => void saveTrack() },
+      { id: "export", label: t("ann.export"), icon: <Download size={14} />, run: () => void exportTracklist() },
       { id: "undo", label: t("cmd.undo"), hint: "Ctrl+Z", icon: <Undo2 size={14} />, run: () => void undoAction() },
       { id: "lang", label: t("cmd.lang"), hint: "Ctrl+L", icon: <Languages size={14} />, run: () => setView({ lang: lang === "zh" ? "en" : "zh" }) },
       { id: "theme", label: t("cmd.theme"), icon: <SunMoon size={14} />, run: () => setView({ theme: s.view.theme === "dark" ? "light" : "dark" }) },

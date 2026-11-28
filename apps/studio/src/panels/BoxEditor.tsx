@@ -273,7 +273,7 @@ export default function BoxEditor() {
   // A suggestion hovered in the inspector is drawn as a ghost next to the edited box.
   const ghost = box && s.preview && Math.hypot(s.preview.center.x - box.center.x, s.preview.center.y - box.center.y) < Math.max(box.size.x, 6) ? s.preview : null;
 
-  if (!box) return <div className="panel"><div className="empty">{t(s.selectedTrack ? "ed.noBoxHere" : "ed.empty")}</div></div>;
+  if (!box) return <div className="panel"><div className="empty" /></div>;
   const edit = s.mode === "edit";
 
   const assist = (name: Key, fn: (b: Box) => Box | null) => {
@@ -288,13 +288,13 @@ export default function BoxEditor() {
     <div className="panel">
       <div className="panel-toolbar">
         {edit ? <>
-            <button className="btn sm" title={t("ed.fitTip")} disabled={!points} onClick={() => assist("ed.fit", (b) => fitToPoints(b, points!, "tight"))}><Minimize2 size={13} /> {t("ed.fit")}</button>
-            <button className="btn sm" title={t("ed.growTip")} disabled={!points} onClick={() => assist("ed.grow", (b) => fitToPoints(b, points!, "grow", 0.6))}><Expand size={13} /> {t("ed.grow")}</button>
-            <button className="btn sm" title={t("ed.yawTip")} disabled={!points} onClick={() => assist("ed.yaw", (b) => { const yaw = estimateYaw(b, points!); return yaw == null ? null : { ...b, yaw }; })}><Compass size={13} /> {t("ed.yaw")}</button>
-            <button className="btn sm" title={t("ed.groundTip")} disabled={!points} onClick={() => assist("ed.ground", (b) => { const g = groundUnder(b, points!); return g == null ? null : { ...b, center: { ...b.center, z: g + b.size.z / 2 } }; })}><ArrowDownToLine size={13} /> {t("ed.ground")}</button>
-            <button className="btn sm" title={t("ed.flipTip")} onClick={() => editBox(box.id, (b) => ({ yaw: wrapAngle(b.yaw + Math.PI) }))}><FlipHorizontal2 size={13} /> {t("ed.flip")}</button>
-            <button className="btn sm" title={t("ed.trackSizeTip")} disabled={!box.track_id || s.trackDetail?.track_id !== box.track_id} onClick={() => box.track_id && unifySize(box.track_id)}><Ruler size={13} /> {t("ed.trackSize")}</button>
-        </> : <span className="muted">{t("ed.viewOnly")}</span>}
+            <button className="btn sm" title="T" disabled={!points} onClick={() => assist("ed.fit", (b) => fitToPoints(b, points!, "tight"))}><Minimize2 size={13} /> {t("ed.fit")}</button>
+            <button className="btn sm" disabled={!points} onClick={() => assist("ed.grow", (b) => fitToPoints(b, points!, "grow", 0.6))}><Expand size={13} /> {t("ed.grow")}</button>
+            <button className="btn sm" title="Y" disabled={!points} onClick={() => assist("ed.yaw", (b) => { const yaw = estimateYaw(b, points!); return yaw == null ? null : { ...b, yaw }; })}><Compass size={13} /> {t("ed.yaw")}</button>
+            <button className="btn sm" disabled={!points} onClick={() => assist("ed.ground", (b) => { const g = groundUnder(b, points!); return g == null ? null : { ...b, center: { ...b.center, z: g + b.size.z / 2 } }; })}><ArrowDownToLine size={13} /> {t("ed.ground")}</button>
+            <button className="btn sm" title="X" onClick={() => editBox(box.id, (b) => ({ yaw: wrapAngle(b.yaw + Math.PI) }))}><FlipHorizontal2 size={13} /> {t("ed.flip")}</button>
+            <button className="btn sm" disabled={!box.track_id || s.trackDetail?.track_id !== box.track_id} onClick={() => box.track_id && unifySize(box.track_id)}><Ruler size={13} /> {t("ed.trackSize")}</button>
+        </> : null}
         <span className="grow" />
         <span className={`edit-mark ${mark ?? ""}`}>{markGlyph(mark)}{box.track_id} · {className(box.class_name, lang)}</span>
       </div>
