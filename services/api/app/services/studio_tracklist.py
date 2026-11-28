@@ -12,8 +12,9 @@ Columns (UTF-8, comma separated, header row):
   yaw, pitch, roll        radians, LiDAR frame
   score          detector score (1 for boxes made by hand)
   motion         static, dynamic or uncertain
-  motion_source  manual when the motion was set by hand, else empty
-  source         detected, manual, interpolated or predicted
+  motion_source  manual when the motion was set by hand, tracking when set by the tracking step, else empty
+  source         detected, manual, static_fill (a static object's pinned box where it was not detected),
+                 interpolated or predicted
   box_id         box ID (kept across export and import)
 
 Import needs frame_index, track_id, class and x .. yaw; the other columns are optional.
@@ -30,7 +31,8 @@ COLUMNS = ['scene', 'frame_index', 'timestamp', 'track_id', 'class', 'x', 'y', '
            'yaw', 'pitch', 'roll', 'score', 'motion', 'motion_source', 'source', 'box_id']
 REQUIRED = ['frame_index', 'track_id', 'class', 'x', 'y', 'z', 'length', 'width', 'height', 'yaw']
 CLASSES = ('car', 'van', 'truck', 'bus', 'pedestrian', 'bicycle', 'motorcycle')
-STAGES = ('detected', 'manual', 'interpolated', 'predicted')
+STAGES = ('detected', 'manual', 'static_fill', 'interpolated', 'predicted')
+MOTION_SOURCES = ('manual', 'tracking')
 MOTIONS = {'static': 'static', 'dynamic': 'dynamic', 'moving': 'dynamic', 'uncertain': 'uncertain', '': None}
 # A CSV row belongs to the loaded scene only if its timestamp matches the frame's LiDAR time.
 TIME_TOLERANCE_S = 0.05
@@ -52,7 +54,7 @@ def to_csv(scene: str, frames: list[list[dict]], timestamps: list[float]) -> str
             writer.writerow([scene, i, f'{timestamps[i]:.6f}', r.get('track_id') or '', r.get('class_name') or '',
                              *(_num(v, 4) for v in r['c']), *(_num(v, 4) for v in r['s']),
                              _num(yaw, 6), _num(pitch, 6), _num(roll, 6), _num(float(r.get('score') or 0), 4),
-                             r.get('motion') or '', 'manual' if r.get('ms') == 'manual' else '', source, r['id']])
+                             r.get('motion') or '', r['ms'] if r.get('ms') in MOTION_SOURCES else '', source, r['id']])
     return out.getvalue()
 
 
@@ -108,8 +110,8 @@ def parse_csv(text: str, scene: str, timestamps: list[float]) -> tuple[list[list
             box_id = f'{tid}-{i:06d}'
         ids.add(box_id)
         tracking = dict(origin='csv_import', review_status='automatic_unreviewed')
-        if row.get('motion_source', '').lower() == 'manual':
-            tracking['motion_source'] = 'manual'
+        if row.get('motion_source', '').lower() in MOTION_SOURCES:
+            tracking['motion_source'] = row['motion_source'].lower()
         frames[i].append(dict(
             id=box_id, class_name=cls, score=score, track_id=tid, coord_frame='lidar',
             center=dict(x=nums['x'], y=nums['y'], z=nums['z']), size=dict(x=nums['length'], y=nums['width'], z=nums['height']),

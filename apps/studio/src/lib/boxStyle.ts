@@ -68,7 +68,7 @@ export function boxLabelText(b: Box, lang: Lang, mark: EditMark = null) {
 }
 
 export function boxLabelHtml(b: Box, lang: Lang, mark: EditMark = null) {
-  const score = b.score != null && b.source_stage !== "manual" && b.source_model !== "manual" ? " · " + b.score.toFixed(2) : "";
+  const score = b.score != null && b.source_stage !== "manual" && b.source_stage !== "static_fill" && b.source_model !== "manual" ? " · " + b.score.toFixed(2) : "";
   return `${markGlyph(mark)}${b.track_id ?? b.id}<small>${className(b.class_name, lang)}${score}</small>`;
 }
 

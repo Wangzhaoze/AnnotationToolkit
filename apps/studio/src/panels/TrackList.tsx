@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Anchor, CheckCheck, CircleHelp, EyeOff, Navigation, Plus, Search } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Anchor, Check, CheckCheck, ChevronDown, ChevronUp, CircleHelp, CircleSlash, EyeOff, Navigation, Plus, Search, X } from "lucide-react";
 import { CATEGORY_COLORS, className, classColor, issueName } from "../lib/labels";
 import type { Case, Motion, TrackObject } from "../lib/types";
-import { addNewObject, openCase, openObject, useI18n, useStudio } from "../store";
+import { addNewObject, decideObject, deleteTrack, openCase, openObject, useI18n, useStudio } from "../store";
+import ObjectDetail from "./TrackDetail";
 
 const ROW = 50;
 type Status = "all" | "open" | "resolved" | "clean";
@@ -26,7 +27,29 @@ function readFilters() {
   }
 }
 
-/** Every track (and every camera-seen object without a box), filterable by problem, motion and class. */
+/** The open item's detail under its row; reports how much taller the row got so the rows below move down. */
+function Expanded({ onHeight }: { onHeight: (h: number) => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const row = ref.current?.parentElement;
+    if (!row) return;
+    const measure = () => onHeight(Math.max(0, row.offsetHeight - ROW));
+    const ro = new ResizeObserver(measure);
+    ro.observe(row);
+    measure();
+    return () => {
+      ro.disconnect();
+      onHeight(0);
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  return <div ref={ref} onClick={(e) => e.stopPropagation()}><ObjectDetail /></div>;
+}
+
+/**
+ * Every track (and every camera-seen object without a box), filterable by problem, motion and
+ * class. The open object unfolds under its row with its detail; problem rows carry Done /
+ * Ignore, every track Delete.
+ */
 export default function TrackList() {
   const s = useStudio();
   const { t, lang } = useI18n();
@@ -39,6 +62,9 @@ export default function TrackList() {
   const [sort, setSort] = useState<"priority" | "id" | "first">(saved.sort ?? "priority");
   const [scroll, setScroll] = useState(0);
   const [height, setHeight] = useState(400);
+  const [folded, setFolded] = useState<string | null>(null);
+  const [extra, setExtra] = useState(0);
+  const [confirm, setConfirm] = useState<string | null>(null);
   const body = useRef<HTMLDivElement>(null);
   useEffect(() => {
     try {
@@ -91,19 +117,48 @@ export default function TrackList() {
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  // Keep the open object in view when it was opened elsewhere.
+  // The open item: the open track, or the open camera-seen object without a box.
+  const keyOf = (r: Row) => (r.kind === "track" ? r.o.track_id : `case:${r.c.id}`);
+  const openKey = s.selectedTrack ?? (s.activeCase?.kind === "missing" ? `case:${s.activeCase.id}` : null);
+  const at = openKey ? rows.findIndex((r) => keyOf(r) === openKey) : -1;
+  const ex = at >= 0 && folded !== openKey ? at : -1;
+  const add = ex >= 0 ? extra : 0;
+  const topOf = (i: number) => i * ROW + (ex >= 0 && i > ex ? add : 0);
+  const indexAt = (y: number) => (ex < 0 || y < (ex + 1) * ROW ? Math.floor(y / ROW) : y < (ex + 1) * ROW + add ? ex : Math.floor((y - add) / ROW));
+  // Scroll an object opened elsewhere (3D view, palette, next problem) near the top so its detail shows.
   useEffect(() => {
     const el = body.current;
-    const at = rows.findIndex((r) => (r.kind === "track" ? r.o.track_id === s.selectedTrack : r.c.id === s.activeCase?.id && !s.selectedTrack));
     if (!el || at < 0) return;
-    if (at * ROW < el.scrollTop || (at + 1) * ROW > el.scrollTop + el.clientHeight) el.scrollTop = Math.max(0, at * ROW - el.clientHeight / 2);
-  }, [s.selectedTrack, s.activeCase?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (at * ROW < el.scrollTop || at * ROW > el.scrollTop + el.clientHeight * 0.4) el.scrollTop = Math.max(0, at * ROW - 8);
+  }, [openKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const start = Math.max(0, Math.floor(scroll / ROW) - 5);
-  const end = Math.min(rows.length, start + Math.ceil(height / ROW) + 10);
+  const start = Math.max(0, indexAt(scroll) - 5);
+  const end = Math.min(rows.length, indexAt(scroll + height) + 6);
+  // The open row stays mounted while scrolled away, so its measured height keeps the rows below in place.
+  const shown = Array.from({ length: Math.max(0, end - start) }, (_, k) => start + k);
+  if (ex >= 0 && (ex < start || ex >= end)) shown.push(ex);
+  const edit = s.mode === "edit" && !s.busy;
+  /** Row click: open the object (or unfold it again); the arrow folds and unfolds. */
+  const openRow = (r: Row) => {
+    const key = keyOf(r);
+    setFolded(null);
+    if (key === openKey) return;
+    if (r.kind === "track") openObject(r.o);
+    else void openCase(r.c);
+  };
+  const toggle = (r: Row) => (keyOf(r) === openKey ? setFolded(folded === openKey ? null : openKey) : openRow(r));
+  const stop = (fn: () => void) => (e: React.MouseEvent) => {
+    e.stopPropagation();
+    fn();
+  };
+  const arrow = (r: Row, expanded: boolean) => (
+    <button className="qa arrow" title={t(expanded ? "tl.collapse" : "tl.expand")} onClick={stop(() => toggle(r))}>
+      {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+    </button>
+  );
   const open = s.objects.filter((o) => o.status === "open").length + s.cases.filter((c) => c.status === "pending").length;
   const statics = s.objects.filter((o) => o.motion === "static").length;
-  const toggle = (list: string[], v: string) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
+  const flip = (list: string[], v: string) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
 
   return (
     <div className="panel">
@@ -132,7 +187,7 @@ export default function TrackList() {
         </div>
         <div className="row chips">
           {allClasses.map((c) => (
-            <button key={c} className={`chip click ${classes.includes(c) ? "on" : ""}`} onClick={() => setClasses(toggle(classes, c))}>
+            <button key={c} className={`chip click ${classes.includes(c) ? "on" : ""}`} onClick={() => setClasses(flip(classes, c))}>
               <span className="sw" style={{ background: classColor(c) }} /> {className(c, lang)}
             </button>
           ))}
@@ -140,7 +195,7 @@ export default function TrackList() {
         {typeCounts.length ? (
           <div className="row chips">
             {typeCounts.map(([k, n]) => (
-              <button key={k} className={`chip click problem ${types.includes(k) ? "on" : ""}`} onClick={() => setTypes(toggle(types, k))}>{issueName(k, lang)} <b>{n}</b></button>
+              <button key={k} className={`chip click problem ${types.includes(k) ? "on" : ""}`} onClick={() => setTypes(flip(types, k))}>{issueName(k, lang)} <b>{n}</b></button>
             ))}
           </div>
         ) : null}
@@ -152,34 +207,42 @@ export default function TrackList() {
         </div>
       </div>
       <div className="panel-body" ref={body} onScroll={(e) => setScroll((e.target as HTMLDivElement).scrollTop)}>
-        <div style={{ height: rows.length * ROW, position: "relative" }}>
-          {rows.slice(start, end).map((r, k) => {
-            const top = (start + k) * ROW;
+        <div style={{ height: rows.length * ROW + add, position: "relative" }}>
+          {shown.map((i) => {
+            const r = rows[i];
+            const top = topOf(i);
+            const expanded = i === ex;
             if (r.kind === "missing") {
               const c = r.c;
-              const active = s.activeCase?.id === c.id && !s.selectedTrack;
+              const active = keyOf(r) === openKey;
               return (
-                <div key={c.id} role="button" tabIndex={0} className={`list-item obj-row ${active ? "active" : ""} ${c.status === "done" ? "resolved" : ""}`} style={{ top }}
-                  onClick={() => void openCase(c)}>
+                <div key={c.id} role="button" tabIndex={0} className={`list-item obj-row ${active ? "active" : ""} ${expanded ? "expanded" : ""} ${c.status === "done" ? "resolved" : ""}`}
+                  style={{ top }} onClick={() => openRow(r)}>
                   <span className="prio" style={{ background: c.status === "pending" ? CATEGORY_COLORS.missing : "transparent" }} />
                   <div className="title">
                     <MotionIcon motion="missing" />
                     <span className="mono ellipsis">{c.group_id ?? c.id}</span>
                     <span className="chip"><span className="sw" style={{ background: classColor(c.class_name) }} />{className(c.class_name, lang)}</span>
                     <span className="grow" />
-                    {c.status === "done" ? <span className="edit-mark resolved"><CheckCheck size={11} /> {t("act.caseDone")}</span> : <span className="tag" style={{ background: CATEGORY_COLORS.missing + "22", color: CATEGORY_COLORS.missing }}>{t("tl.missedObject")}</span>}
+                    {c.status === "done" ? <span className="edit-mark resolved"><CheckCheck size={11} /> {t("act.caseDone")}</span> : null}
+                    <span className="quick">
+                      {c.status === "pending" ? <button className="qa ignore" disabled={!edit} title={t("act.ignore")} onClick={stop(() => void decideObject("ignored", c))}><CircleSlash size={14} /></button> : null}
+                      {arrow(r, expanded)}
+                    </span>
                   </div>
-                  <div className="meta muted mono">{t("q.frames", { range: `${c.first + 1}${c.last !== c.first ? `–${c.last + 1}` : ""}` })} · {t("q.pendingOf", { a: c.pending, b: c.issues })}</div>
+                  <div className="meta">
+                    {c.status === "pending" ? <span className="tag" style={{ background: CATEGORY_COLORS.missing + "22", color: CATEGORY_COLORS.missing }}>{t("tl.missedObject")}</span> : null}
+                  </div>
+                  {expanded ? <Expanded onHeight={setExtra} /> : null}
                 </div>
               );
             }
             const o = r.o;
             const active = o.track_id === s.selectedTrack;
-            const inFrame = s.frame >= o.first && s.frame <= o.last;
             const tags = Object.entries(o.open).sort((a, b) => b[1] - a[1]);
             const color = o.status === "open" ? (o.priority >= 70 ? CATEGORY_COLORS.problem : CATEGORY_COLORS.missing) : o.status === "resolved" ? CATEGORY_COLORS.supported : "transparent";
             return (
-              <div key={o.track_id} role="button" tabIndex={0} className={`list-item obj-row ${active ? "active" : ""}`} style={{ top }} onClick={() => openObject(o)}>
+              <div key={o.track_id} role="button" tabIndex={0} className={`list-item obj-row ${active ? "active" : ""} ${expanded ? "expanded" : ""}`} style={{ top }} onClick={() => openRow(r)}>
                 <span className="prio" style={{ background: color }} />
                 <div className="title">
                   <MotionIcon motion={o.motion} />
@@ -188,21 +251,40 @@ export default function TrackList() {
                   {s.trackEdits[o.track_id] ? <span className="tag" style={{ background: "#ffb02022", color: "#ffb020" }}>✎</span> : null}
                   <span className="grow" />
                   {o.status === "resolved" ? <span className="edit-mark resolved"><CheckCheck size={11} /> {t("act.caseDone")}</span> : null}
-                  {inFrame ? <span className="in-frame" title={t("tr.visible")} /> : null}
+                  <span className="quick">
+                    {o.status === "open" ? (
+                      <>
+                        <button className="qa ok" disabled={!edit} title={t("act.resolve")} onClick={stop(() => void decideObject("resolved", o.track_id))}><Check size={14} /></button>
+                        <button className="qa ignore" disabled={!edit} title={t("act.ignore")} onClick={stop(() => void decideObject("ignored", o.track_id))}><CircleSlash size={14} /></button>
+                      </>
+                    ) : null}
+                    <button className="qa del" disabled={!edit} title={t("dt.deleteTrack")} onClick={stop(() => setConfirm(o.track_id))}><X size={14} /></button>
+                    {arrow(r, expanded)}
+                  </span>
                 </div>
                 <div className="meta">
                   {tags.slice(0, 3).map(([k, n]) => (
                     <span key={k} className="tag" style={{ background: color + "1f", color }}>{issueName(k, lang)}{n > 1 ? ` ×${n}` : ""}</span>
                   ))}
                   {tags.length > 3 ? <span className="faint">+{tags.length - 3}</span> : null}
-                  <span className="grow" />
-                  <span className="faint mono" style={{ fontSize: 11 }}>{o.first + 1}–{o.last + 1}</span>
                 </div>
+                {expanded ? <Expanded onHeight={setExtra} /> : null}
               </div>
             );
           })}
         </div>
       </div>
+      {confirm ? (
+        <div className="modal-backdrop" onClick={() => setConfirm(null)}>
+          <div className="sheet confirm" onClick={(e) => e.stopPropagation()}>
+            <h3>{t("dlg.deleteTrack", { id: confirm })}</h3>
+            <div className="row" style={{ justifyContent: "flex-end" }}>
+              <button className="btn" autoFocus onClick={() => setConfirm(null)}>{t("common.cancel")}</button>
+              <button className="btn danger" onClick={() => { const id = confirm; setConfirm(null); void deleteTrack(id); }}><X size={13} /> {t("common.delete")}</button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

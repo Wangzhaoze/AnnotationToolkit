@@ -41,6 +41,17 @@ def wrap(angle: float) -> float:
     return float((angle + math.pi) % (2 * math.pi) - math.pi)
 
 
+def corners(box: dict) -> np.ndarray:
+    """The 8 corners of a box (8 x 3) in its own (LiDAR) frame."""
+    signs = np.array([[a, b, c] for a in (-1, 1) for b in (-1, 1) for c in (-1, 1)], dtype=float)
+    return (signs * xyz(box['size']) / 2) @ rotation(box).T + xyz(box['center'])
+
+
+def in_front(box: dict) -> bool:
+    """Annotated only ahead of the sensor (+x): a box is left out once all 8 corners are behind it."""
+    return bool((corners(box)[:, 0] > 0).any())
+
+
 def points_in_box(points: np.ndarray, box: dict, margin: float = 0.0) -> np.ndarray:
     local = (points[:, :3] - xyz(box['center'])) @ rotation(box)
     return np.all(np.abs(local) <= xyz(box['size']) / 2 + margin, axis=1)

@@ -61,8 +61,10 @@ If your checkpoints live somewhere else, override `WORKER_CKPT_ROOT` in your she
 Open the toolkit:
 
 - Annotation Studio, two synchronized ports: http://localhost:3400 (view: 3D / BEV / camera / radar) and
-  http://localhost:3401 (edit: track list / three-view / camera / track detail). Open one per monitor; either
-  port can show any panel (Layout menu).
+  http://localhost:3401 (edit: track list / three-view / camera / detection & tracking). Open one per monitor;
+  either port can show any panel (layout button at the top right). The left rail holds the data views (3D, BEV,
+  camera, radar) above the line and the annotation tools (tracks, detection & tracking, automation, three-view,
+  history) below it; the top-right buttons are icons, named on hover.
 - API: http://localhost:8000
 - Worker Base: http://localhost:8010
 
@@ -142,29 +144,32 @@ containers); its review and editing endpoints are `/studio/*` in
   | `x`, `y`, `z` | box centre in that frame's LiDAR frame (m) |
   | `length`, `width`, `height` | box size (m), length along the heading |
   | `yaw`, `pitch`, `roll` | radians |
-  | `score`, `motion`, `motion_source`, `source`, `box_id` | detector score, static / dynamic / uncertain, `manual` when set by hand, detected / manual / interpolated / predicted, box ID |
+  | `score`, `motion`, `motion_source`, `source`, `box_id` | detector score (0 for fills), static / dynamic / uncertain, `manual` when set by hand or `tracking` when set by the tracking step, detected / manual / static_fill / interpolated / predicted, box ID |
 
   Import needs `frame_index`, `track_id`, `class` and `x` .. `yaw`; it refuses unknown classes,
   two boxes of one track in a frame, frames outside the scene and timestamps of another scene.
   API: `GET /studio/{sid}/tracklist.csv`, `POST /studio/{sid}/tracklist?name=<file>` (CSV body).
 - **View / edit mode**: the toggle at the top right (`Ctrl+E`, shared by all windows). View
   mode shows the latest annotations and refuses every change (no gizmo, read-only three-view
-  and track detail); only edit mode changes annotations.
+  and object detail, quick actions greyed out); only edit mode changes annotations.
 - **Synchronized views**: LiDAR 3D (perspective / BEV / chase), camera with projected boxes,
   SAM3 masks and LiDAR overlay, radar, box three-view editor, whole-sequence timeline heatmap.
   The open object is white, other boxes fade (`H`).
 - **Track list**: every track with its motion (static / moving / uncertain: from its map
   positions, unless set by hand), class and open problems, plus camera-seen objects that have
   no box (missed objects). Filters by status, motion, class and problem type; `[` / `]` jump
-  between objects with open problems.
-- **Track detail**: one panel for one object (track ID): its problems and where they occur,
-  class and size (every frame; unify size), motion, the pose in the current frame (numeric),
-  and track actions (delete the box in this frame, add a box in this frame, interpolate a gap,
-  delete the track, merge into another track, operate on a frame range). The bar at the bottom
-  is the only place where changes are confirmed: Save (every frame of this object), Revert
-  (back to how it was when opened), Done and Ignore (close its problems); buttons grey out
-  when there is nothing to do, and Done lights up after a save. **New object** in the track
-  list adds a box in this frame with its own one-frame track ID (missed detections).
+  between objects with open problems. Each row has quick actions: a green check (Done: close
+  its problems) and Ignore on rows with open problems, a red cross (delete the whole track,
+  after a confirmation) and an arrow that unfolds / folds the object's detail under the row.
+  The open object and its detail have their own background.
+- **Object detail** (unfolded in the track list), in this order: *Range* (the track over its
+  frames in colours: detected, static fill, manual, frames without a box, problems below, the
+  shown frame; hover for the frame number, click to go there), *Problems* (with the frames
+  they occur in), *Motion* (moving / static, *Pin and fill*), *Class*, *9-DoF pose* (size L W H
+  for every frame; position X Y Z and heading yaw / pitch / roll in the shown frame) and
+  *Track actions* (merge into another track ID). Save / Revert appear while the object has
+  unsaved changes. **New object** in the track list adds a box in this frame with its own
+  one-frame track ID (missed detections).
 - **Problem checks**: camera review (class mismatch, missed object, box off target, box too
   large / small, ground-like false positive) and LiDAR checks (duplicate boxes, fragmented
   tracks, heading flips, yaw / size / position jumps, weak point support, short tracks,
@@ -177,13 +182,24 @@ containers); its review and editing endpoints are `/studio/*` in
   re-run without inference. Per model: which model classes become which annotation class, the
   box score threshold and the track peak score (defaults: PV-RCNN KITTI car / pedestrian /
   bicycle, boxes >= 0.5, tracks with a box >= 0.6; VoxelNeXt nuScenes truck -> van / bus /
-  motorcycle, boxes >= 0.3, tracks with a box >= 0.5). *Filter*: range,
-  minimum returns, class competition within a model (nuScenes `car` beats `truck` on the same
+  motorcycle, boxes >= 0.3, tracks with a box >= 0.5). *Filter*: *only objects ahead* (on by
+  default: a box is left out only when all 8 corners are behind the sensor, x <= 0 in the
+  LiDAR frame, not by its centre), range, minimum returns, class competition within a model (nuScenes `car` beats `truck` on the same
   object) and overlaps between models (later model or higher score); *Preview* counts what
-  passes. *Tracking* only links boxes into track IDs (map-frame assignment, a predicted
-  position only gates it) and gives every track one size (median of its highest-score boxes);
-  boxes are never moved, turned, filled or interpolated, and tracks shorter than *min frames*
-  or without a box above the track peak score are dropped. The result is staged, not shown;
+  passes. *Tracking* links boxes into track IDs (map-frame assignment within *max gap*; a
+  position predicted from the last *velocity window* boxes and a *height gate* only gate it)
+  and gives every track one size (median of its highest-score boxes); moving objects' boxes
+  are never moved, turned, filled or interpolated, and tracks shorter than *min frames* or
+  without a box above the track peak score are dropped. *Static objects* (chosen classes,
+  pedestrians off by default): the pieces of an object that stands still are joined into one
+  track (nearest within the *link radius*, no shared frame, optional *link window*) when all
+  its boxes stay within the *spread* and *speed* limits and number at least *min boxes*; the
+  track is set static, *pinned* to one map pose (as *Pin and fill* does) and *filled* into the
+  frames within the *fill window* of a detection where it has *fill min points* LiDAR returns
+  and no other box. *Keep Studio edits*: tracks edited or accepted in the Studio are copied
+  unchanged and the detections they cover are left out; detections deleted in the Studio stay
+  deleted. With *only objects ahead* no written box (fixed size, pinned, filled or kept) lies
+  entirely behind the sensor. The result is staged, not shown;
   *Publish* zips the active layer chain, layer pointers and Studio history
   (`backups/<scene>_before_<run>_<time>.zip`), moves the history to
   `annotations/<seq>/studio_archive/` and makes the result the active layer. A camera review
@@ -192,8 +208,9 @@ containers); its review and editing endpoints are `/studio/*` in
   frame of the track; position and heading apply to the current frame, unless the object is
   static. Gizmo, three-view drag handles, keyboard nudges, fit-to-points, auto-yaw.
 - **Static objects**: a static object has one map pose and a box in every frame where it is
-  within 60 m with at least 3 returns inside (`set_static` with fill frames; frames other tracks
-  hold are listed for merging instead). Per object: *Pin and fill* in the track detail (median
+  within 60 m and ahead of the sensor (a corner at x > 0) with at least 3 returns inside
+  (`set_static` with fill frames; frames other tracks hold are listed for merging instead).
+  Per object: *Pin and fill* in the object detail (median
   position, most common heading); for all static objects: Automation → *Static objects*
   (preview first, one undoable action; `POST /studio/{sid}/static/plan` is read-only).
 - **Two ports / monitors**: `studio` (:3400, view layout) and `studio-edit` (:3401, edit layout)

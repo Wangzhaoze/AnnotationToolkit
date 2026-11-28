@@ -1,27 +1,28 @@
 import { useEffect, useMemo, useState } from "react";
-import {
-  Anchor, Check, CheckCheck, CircleSlash, GitMerge, Loader2, Move, Plus, Ruler, Save, Spline, Trash2, Undo2,
-} from "lucide-react";
+import { Anchor, Check, GitMerge, Loader2, Move, Plus, Save, Undo2 } from "lucide-react";
 import { api } from "../lib/api";
-import { deg, dist2, rad, wrapAngle } from "../lib/geometry";
-import { CATEGORY_COLORS, CLASS_ORDER, className, classColor, fixed, issueName, pct, stageName } from "../lib/labels";
+import { deg, rad, wrapAngle } from "../lib/geometry";
+import { CATEGORY_COLORS, CLASS_ORDER, className, classColor, fixed, issueName, pct } from "../lib/labels";
 import type { EvalResult, TrackDetail as Detail } from "../lib/types";
 import {
-  addBox, apply, canEdit, currentBoxes, decideObject, deleteBox, editState, openCase, pinTrack, revertTrack, saveTrack, setFrame, setStatic,
-  setTrackEdit, trackActionState, unifySize, updateBox, useI18n, useStudio, withLabel,
+  apply, currentBoxes, editState, openCase, pinTrack, revertTrack, saveTrack, setFrame, setStatic, setTrackEdit, trackActionState, updateBox,
+  useI18n, useStudio, withLabel,
 } from "../store";
 import NumField from "../components/NumField";
-import { HeadingSpark, StaticFill, TrackStrip } from "../components/TrackCharts";
-import { MotionIcon } from "./TrackList";
-import { pose, worldQuatToYaw, worldToLidar } from "../lib/geometry";
+import { StaticFill, TrackStrip } from "../components/TrackCharts";
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <div className="section">
-      <h4>{title}</h4>
-      {children}
+    <div className="od-section">
+      <h5>{title}</h5>
+      <div className="od-body">{children}</div>
     </div>
   );
+}
+
+/** A pose field without a value (no box of the track in the shown frame). */
+function Blank({ label }: { label: string }) {
+  return <div className="num disabled"><label>{label}</label><input value="—" disabled readOnly /></div>;
 }
 
 function FrameChips({ frames }: { frames: number[] }) {
@@ -59,9 +60,9 @@ function Problems({ detail }: { detail: Detail }) {
     return [...byType.entries()];
   }, [detail]);
   const status = (open: boolean) => <span className={`edit-mark ${open ? "edited" : "resolved"}`}>{t(open ? "issue.pending" : "issue.resolved")}</span>;
-  if (!detail.checks.length && (!camera.length || !detail.camera_checks)) return <div className="muted">{t("dt.noProblems")}</div>;
+  if (!detail.checks.length && (!camera.length || !detail.camera_checks)) return <span className="chip">{t("dt.noProblems")}</span>;
   return (
-    <div className="col" style={{ gap: 8 }}>
+    <div className="col" style={{ gap: 6 }}>
       {detail.checks.map((c) => (
         <div key={c.id} className="card issue" style={{ borderLeftColor: c.status === "pending" ? CATEGORY_COLORS.lidar : CATEGORY_COLORS.decided }}>
           <h5><span style={{ color: CATEGORY_COLORS.lidar }}>{issueName(c.rule, lang)}</span>{c.merge_into ? <span className="mono">→ {c.merge_into}</span> : null}<span className="grow" />{status(c.status === "pending")}</h5>
@@ -120,18 +121,11 @@ function CameraEvidence({ tid }: { tid: string }) {
   );
 }
 
-/** Frames around the shown one where the track has boxes (for adding / interpolating a box here). */
-function neighbours(detail: Detail, frame: number) {
-  let before: Detail["boxes"][number] | null = null, after: Detail["boxes"][number] | null = null;
-  for (const r of detail.boxes) {
-    if (r.frame < frame && (!before || r.frame > before.frame)) before = r;
-    if (r.frame > frame && (!after || r.frame < after.frame)) after = r;
-  }
-  return { before, after };
-}
-
-/** One object (track): its problems, everything that can be changed about it, and the final Save / Revert / Done / Ignore. */
-export default function TrackDetail() {
+/**
+ * The open object, shown under its row in the track list: range, problems, motion, class,
+ * 9-DoF pose and track operations, then Save / Revert while it has changes.
+ */
+export default function ObjectDetail() {
   const s = useStudio();
   const { t, lang } = useI18n();
   const a = trackActionState(s);
@@ -139,12 +133,8 @@ export default function TrackDetail() {
   const detail = tid && s.trackDetail?.track_id === tid ? s.trackDetail : null;
   const te = tid ? s.trackEdits[tid] : undefined;
   const box = tid ? currentBoxes(s).find((b) => b.track_id === tid) ?? null : null;
-  const [range, setRange] = useState<[number, number]>([0, 0]);
   const [target, setTarget] = useState("");
   const [preview, setPreview] = useState<{ tid: string; fill: number | null } | null>(null);
-  useEffect(() => {
-    if (detail) setRange([detail.first, detail.last]);
-  }, [detail?.track_id, detail?.first, detail?.last]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setTarget(""); }, [tid]);
 
   const obj = a.object;
@@ -163,195 +153,119 @@ export default function TrackDetail() {
   }, [tid, obj?.motion, !!te?.motion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const missing = a.missing ?? (!tid && s.activeCase?.kind === "missing" ? s.activeCase : null);
-  if (!tid && !missing) return <div className="panel"><div className="empty" /></div>;
-
-  const cls = te?.class_name ?? box?.class_name ?? detail?.class_name ?? missing?.class_name ?? "car";
-  const size = te?.size ?? box?.size ?? (detail?.boxes.length ? { x: detail.boxes[0].s[0], y: detail.boxes[0].s[1], z: detail.boxes[0].s[2] } : null);
-  const mark = box ? editState(s, box) : a.pending ? "edited" : null;
   const edit = s.mode === "edit";
-  const { before, after } = detail && !box ? neighbours(detail, s.frame) : { before: null, after: null };
+  if (!tid) {
+    return missing ? (
+      <div className="obj-detail">
+        <Section title={t("dt.problems")}>
+          <div className="row chips">
+            <span className="chip">{issueName("missing_3d_candidate", lang)}</span>
+            {edit ? <button className="btn sm primary" onClick={() => void openCase(missing)}><Plus size={12} /> {t("dt.addMissing")}</button> : null}
+          </div>
+        </Section>
+      </div>
+    ) : null;
+  }
+
+  const cls = te?.class_name ?? box?.class_name ?? detail?.class_name ?? "car";
+  const size = te?.size ?? box?.size ?? (detail?.boxes.length ? { x: detail.boxes[0].s[0], y: detail.boxes[0].s[1], z: detail.boxes[0].s[2] } : null);
   const mergeHints = [...new Set([...(detail?.checks ?? []).map((c) => c.merge_into).filter((x): x is string => !!x),
-    ...Object.keys((te?.motion?.static && te.motion.overlaps) || {})])].filter((x) => x !== tid).slice(0, 5);
+    ...Object.keys((te?.motion?.static && te.motion.overlaps) || {})])].filter((x) => x !== tid).slice(0, 8);
   const setSize = (k: "x" | "y" | "z", v: number) => {
-    if (!size || !tid) return;
+    if (!size) return;
     const next = { ...size, [k]: Math.max(0.1, v) };
     if (box) updateBox(box.id, { size: next });
     else setTrackEdit(tid, { size: next });
   };
-  // A box for this track in the shown frame, carried from the nearest frame on the map (static: its pinned pose).
-  const addHere = () => {
-    if (!detail || !s.poses || !tid || !canEdit()) return;
-    const near = [before, after].filter(Boolean).sort((x, y) => Math.abs(x!.frame - s.frame) - Math.abs(y!.frame - s.frame))[0];
-    if (!near?.w || !near.q) return;
-    const T = pose(s.poses, s.frame);
-    addBox({
-      id: `${tid}-studio-${String(s.frame).padStart(6, "0")}`, class_name: cls, score: 1, center: worldToLidar(T, near.w), size: size ?? { x: near.s[0], y: near.s[1], z: near.s[2] },
-      yaw: worldQuatToYaw(T, near.q), roll: 0, pitch: 0, track_id: tid, source_model: "manual", source_stage: "manual",
-    });
+  const merge = () => {
+    const into = target.trim();
+    if (!into || into === tid) return;
+    void apply(withLabel("label.merge", { id: tid, target: into }, { kind: "merge_track", track_ops: [{ op: "relabel", track_id: tid, new_track_id: into, interpolate_gap: true }] }));
   };
-  const interpolate = () => before && after && tid && void apply(withLabel("label.interp", { id: tid, a: before.frame + 1, b: after.frame + 1 },
-    { kind: "interpolate", track_ops: [{ op: "interpolate", track_id: tid, from: before.frame, to: after.frame }] }));
 
   return (
-    <div className="panel detail">
-      <div className="panel-body">
-        <div className="section">
-          <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
-            <span style={{ width: 10, height: 10, borderRadius: 3, background: classColor(cls) }} />
-            <b className="mono" style={{ fontSize: 13 }}>{tid ?? missing?.group_id}</b>
-            <span className="chip">{className(cls, lang)}</span>
-            <span className="chip"><MotionIcon motion={tid ? motion : "missing"} /> {tid ? t(`motion.${motion}`) : t("tl.missedObject")}{obj && !te?.motion ? ` · ${t(obj.motion_source === "manual" ? "dt.manual" : "dt.auto")}` : ""}</span>
-            {mark === "new" || mark === "edited" ? <span className={`edit-mark ${mark}`}>{t(mark === "new" ? "insp.new" : "insp.unsaved")}</span> : null}
-            {obj?.status === "resolved" || missing?.status === "done" ? <span className="edit-mark resolved"><CheckCheck size={11} /> {t("act.caseDone")}</span> : null}
-          </div>
-          {box ? (
-            <div className="row" style={{ flexWrap: "wrap", gap: 4, marginTop: 6 }}>
-              <span className="chip">{stageName(box.tracking?.origin ?? box.source_stage ?? "", lang)}</span>
-              <span className="chip mono">{dist2(box).toFixed(1)} m</span>
-              {detail ? <span className="chip mono">{t("tr.span", { a: detail.first + 1, b: detail.last + 1, n: detail.count })}</span> : null}
-            </div>
+    <div className="obj-detail">
+      <Section title={t("tr.rowRange")}>
+        {detail ? <TrackStrip detail={detail} frame={s.frame} fill={te?.motion?.static ? te.motion.fill : undefined} /> : <Loader2 size={14} className="spin" />}
+      </Section>
+
+      <Section title={t("dt.problems")}>
+        {detail ? <Problems detail={detail} /> : null}
+        <CameraEvidence tid={tid} />
+      </Section>
+
+      <Section title={t("dt.motion")}>
+        <div className="row">
+          <span className="seg">
+            <button disabled={!edit} className={!isStatic ? "on" : ""} onClick={() => isStatic && setStatic(tid, false)}><Move size={12} /> {t("motion.moving")}</button>
+            <button disabled={!edit} className={isStatic ? "on" : ""} onClick={() => !isStatic && setStatic(tid, true)}><Anchor size={12} /> {t("motion.static")}</button>
+          </span>
+          {obj?.motion === "static" && !te?.motion ? (
+            <button className="btn sm primary" disabled={!edit} onClick={() => void pinTrack(tid)}>
+              <Anchor size={12} /> {preview?.tid === tid && preview.fill != null && preview.fill >= 0 ? t("dt.pinN", { n: preview.fill }) : t("dt.pin")}
+            </button>
           ) : null}
         </div>
+        <StaticFill tid={tid} />
+      </Section>
 
-        <Section title={t("dt.problems")}>
-          {detail ? <Problems detail={detail} /> : missing ? <span className="chip">{issueName("missing_3d_candidate", lang)}</span> : null}
-          {missing && !tid && edit ? <button className="btn sm primary" style={{ marginTop: 6 }} onClick={() => void openCase(missing)}><Plus size={12} /> {t("dt.addMissing")}</button> : null}
-          {tid ? <CameraEvidence tid={tid} /> : null}
-        </Section>
+      <Section title={t("tr.rowClass")}>
+        <div className="row chips">
+          {CLASS_ORDER.map((c) => (
+            <button key={c} disabled={!edit} className={`chip click ${cls === c ? "on" : ""}`} onClick={() => c !== cls && setTrackEdit(tid, { class_name: c })}>
+              <span className="sw" style={{ background: classColor(c) }} /> {className(c, lang)}
+            </button>
+          ))}
+        </div>
+      </Section>
 
-        {tid ? (
-          <>
-            <Section title={t("tr.rowClass")}>
-              <div className="row chips">
-                {CLASS_ORDER.map((c) => (
-                  <button key={c} disabled={!edit} className={`chip click ${cls === c ? "on" : ""}`} onClick={() => c !== cls && setTrackEdit(tid, { class_name: c })}>
-                    <span className="sw" style={{ background: classColor(c) }} /> {className(c, lang)}
-                  </button>
-                ))}
-              </div>
-            </Section>
+      <Section title={t("dt.pose9")}>
+        <div className="pose-rows">
+          <span className="pose-label">{t("dt.size")}</span>
+          {size ? (
+            <>
+              <NumField label="L" value={size.x} step={0.02} disabled={!edit} onChange={(v) => setSize("x", v)} />
+              <NumField label="W" value={size.y} step={0.02} disabled={!edit} onChange={(v) => setSize("y", v)} />
+              <NumField label="H" value={size.z} step={0.02} disabled={!edit} onChange={(v) => setSize("z", v)} />
+            </>
+          ) : <><Blank label="L" /><Blank label="W" /><Blank label="H" /></>}
+          <span className="pose-label">{t("dt.position")}</span>
+          {box ? (
+            <>
+              <NumField label="X" value={box.center.x} step={0.02} disabled={!edit} onChange={(v) => updateBox(box.id, (b) => ({ center: { ...b.center, x: v } }))} />
+              <NumField label="Y" value={box.center.y} step={0.02} disabled={!edit} onChange={(v) => updateBox(box.id, (b) => ({ center: { ...b.center, y: v } }))} />
+              <NumField label="Z" value={box.center.z} step={0.02} disabled={!edit} onChange={(v) => updateBox(box.id, (b) => ({ center: { ...b.center, z: v } }))} />
+            </>
+          ) : <><Blank label="X" /><Blank label="Y" /><Blank label="Z" /></>}
+          <span className="pose-label">{t("dt.heading")}</span>
+          {box ? (
+            <>
+              <NumField label="Y" suffix="°" value={deg(box.yaw)} step={0.5} disabled={!edit} onChange={(v) => updateBox(box.id, { yaw: wrapAngle(rad(v)) })} />
+              <NumField label="P" suffix="°" value={deg(box.pitch || 0)} step={0.2} disabled={!edit} onChange={(v) => updateBox(box.id, { pitch: rad(v) })} />
+              <NumField label="R" suffix="°" value={deg(box.roll || 0)} step={0.2} disabled={!edit} onChange={(v) => updateBox(box.id, { roll: rad(v) })} />
+            </>
+          ) : <><Blank label="Y" /><Blank label="P" /><Blank label="R" /></>}
+        </div>
+      </Section>
 
-            <Section title={t("dt.size")}>
-              {size ? (
-                <div className="num-grid">
-                  <NumField label="L" value={size.x} step={0.02} disabled={!edit} onChange={(v) => setSize("x", v)} />
-                  <NumField label="W" value={size.y} step={0.02} disabled={!edit} onChange={(v) => setSize("y", v)} />
-                  <NumField label="H" value={size.z} step={0.02} disabled={!edit} onChange={(v) => setSize("z", v)} />
-                </div>
-              ) : null}
-              <button className="btn sm" style={{ marginTop: 6 }} disabled={!edit || !detail} onClick={() => unifySize(tid)}><Ruler size={12} /> {t("tr.unify")}</button>
-            </Section>
+      <Section title={t("dt.actions")}>
+        <div className="row merge-row">
+          <span className="pose-label">{t("dt.mergeInto")}</span>
+          <input className="input mono grow" disabled={!edit} list={`merge-${tid}`} placeholder="Track ID" value={target}
+            onChange={(e) => setTarget(e.target.value)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") merge(); }} />
+          <datalist id={`merge-${tid}`}>{mergeHints.map((m) => <option key={m} value={m} />)}</datalist>
+          <button className="btn sm icon" disabled={!edit || !target.trim() || target.trim() === tid} title={t("tr.merge")} onClick={merge}><GitMerge size={13} /></button>
+        </div>
+      </Section>
 
-            <Section title={t("dt.motion")}>
-              <div className="row">
-                <span className="seg">
-                  <button disabled={!edit} className={!isStatic ? "on" : ""} onClick={() => isStatic && setStatic(tid, false)}><Move size={12} /> {t("motion.moving")}</button>
-                  <button disabled={!edit} className={isStatic ? "on" : ""} onClick={() => !isStatic && setStatic(tid, true)}><Anchor size={12} /> {t("motion.static")}</button>
-                </span>
-                {obj?.motion === "static" && !te?.motion ? (
-                  <button className="btn sm primary" disabled={!edit} onClick={() => void pinTrack(tid)}>
-                    <Anchor size={12} /> {preview?.tid === tid && preview.fill != null && preview.fill >= 0 ? t("dt.pinN", { n: preview.fill }) : t("dt.pin")}
-                  </button>
-                ) : null}
-              </div>
-              <StaticFill tid={tid} />
-            </Section>
-
-            <Section title={t("dt.pose")}>
-              {box ? (
-                <div className="num-grid">
-                  <NumField label="X" value={box.center.x} step={0.02} disabled={!edit} onChange={(v) => updateBox(box.id, (b) => ({ center: { ...b.center, x: v } }))} />
-                  <NumField label="Y" value={box.center.y} step={0.02} disabled={!edit} onChange={(v) => updateBox(box.id, (b) => ({ center: { ...b.center, y: v } }))} />
-                  <NumField label="Z" value={box.center.z} step={0.02} disabled={!edit} onChange={(v) => updateBox(box.id, (b) => ({ center: { ...b.center, z: v } }))} />
-                  <NumField label="Yaw" suffix="°" value={deg(box.yaw)} step={0.5} disabled={!edit} onChange={(v) => updateBox(box.id, { yaw: wrapAngle(rad(v)) })} />
-                  <NumField label="Pit" suffix="°" value={deg(box.pitch || 0)} step={0.2} disabled={!edit} onChange={(v) => updateBox(box.id, { pitch: rad(v) })} />
-                  <NumField label="Rol" suffix="°" value={deg(box.roll || 0)} step={0.2} disabled={!edit} onChange={(v) => updateBox(box.id, { roll: rad(v) })} />
-                </div>
-              ) : <div className="muted">{t("tr.notInFrame")}</div>}
-            </Section>
-
-            {detail ? (
-              <Section title={t("tr.rowRange")}>
-                <span className="mono" style={{ fontSize: 11.5 }}>
-                  {t("tr.span", { a: detail.first + 1, b: detail.last + 1, n: detail.count })}
-                  {detail.last - detail.first + 1 - detail.count > 0 ? <span style={{ color: CATEGORY_COLORS.missing }}> · {t("tr.gaps", { n: detail.last - detail.first + 1 - detail.count })}</span> : null}
-                </span>
-                <TrackStrip detail={detail} frame={s.frame} range={range} fill={te?.motion?.static ? te.motion.fill : undefined} />
-                <div className="geo-label">{t("tr.geoHeading")}</div>
-                <HeadingSpark detail={detail} frame={s.frame} />
-              </Section>
-            ) : null}
-
-            <Section title={t("dt.actions")}>
-              <div className="row chips">
-                {box ? <button className="btn sm" disabled={!edit} onClick={() => deleteBox(box.id)}><Trash2 size={12} /> {t("dt.deleteHere")}</button> : null}
-                {!box && detail ? <button className="btn sm" disabled={!edit || (!before && !after)} onClick={addHere}><Plus size={12} /> {t("dt.addHere")}</button> : null}
-                {!box && before && after ? (
-                  <button className="btn sm" disabled={!edit} onClick={interpolate}><Spline size={12} /> {t("dt.interpolateGap", { a: before.frame + 1, b: after.frame + 1 })}</button>
-                ) : null}
-                {detail ? (
-                  <button className="btn sm danger" disabled={!edit} onClick={() => window.confirm(t("confirm.deleteTrack", { id: tid })) && void apply(withLabel("label.deleteTrack", { id: tid }, { kind: "delete_track", track_ops: [{ op: "delete", track_id: tid }], resolve_tracks: [tid] }))}>
-                    <Trash2 size={12} /> {t("dt.deleteTrack")}
-                  </button>
-                ) : null}
-              </div>
-              {detail ? (
-                <>
-                  <div className="geo-label" style={{ marginTop: 8 }}>{t("tr.rowMerge")}</div>
-                  {mergeHints.length ? <div className="row chips">{mergeHints.map((m) => <button key={m} className={`chip click mono ${target === m ? "on" : ""}`} onClick={() => setTarget(m)}>{m}</button>)}</div> : null}
-                  <div className="row" style={{ flexWrap: "nowrap" }}>
-                    <input className="input mono grow" disabled={!edit} placeholder={t("tr.mergePlaceholder")} value={target} onChange={(e) => setTarget(e.target.value)} onKeyDown={(e) => e.stopPropagation()} />
-                    <button className="btn sm" disabled={!edit || !target.trim() || target.trim() === tid}
-                      onClick={() => void apply(withLabel("label.merge", { id: tid, target: target.trim() }, { kind: "merge_track", track_ops: [{ op: "relabel", track_id: tid, new_track_id: target.trim(), interpolate_gap: true }] }))}>
-                      <GitMerge size={12} /> {t("tr.merge")}
-                    </button>
-                  </div>
-                  <details style={{ marginTop: 8 }}>
-                    <summary className="muted" style={{ cursor: "pointer" }}>{t("dt.rangeOps")}</summary>
-                    <div className="row" style={{ marginTop: 6 }}>
-                      <input className="input mono" style={{ width: 62 }} type="number" value={range[0] + 1} onChange={(e) => setRange([Number(e.target.value) - 1, range[1]])} onKeyDown={(e) => e.stopPropagation()} />
-                      <span className="faint">–</span>
-                      <input className="input mono" style={{ width: 62 }} type="number" value={range[1] + 1} onChange={(e) => setRange([range[0], Number(e.target.value) - 1])} onKeyDown={(e) => e.stopPropagation()} />
-                      <button className="btn sm ghost" onClick={() => setRange([s.frame, range[1]])}>{t("tr.start")}</button>
-                      <button className="btn sm ghost" onClick={() => setRange([range[0], s.frame])}>{t("tr.end")}</button>
-                    </div>
-                    <div className="row chips" style={{ marginTop: 6 }}>
-                      <button className="btn sm" disabled={!edit} onClick={() => void apply(withLabel("label.interp", { id: tid, a: range[0] + 1, b: range[1] + 1 }, { kind: "interpolate", track_ops: [{ op: "interpolate", track_id: tid, from: range[0], to: range[1] }] }))}><Spline size={12} /> {t("tr.interp")}</button>
-                      <button className="btn sm danger" disabled={!edit} onClick={() => window.confirm(t("tr.confirmDelete", { id: tid, a: range[0] + 1, b: range[1] + 1 })) && void apply(withLabel("label.deleteRange", { id: tid, a: range[0] + 1, b: range[1] + 1 }, { kind: "delete_track", track_ops: [{ op: "delete", track_id: tid, range }] }))}><Trash2 size={12} /> {t("tr.deleteRange")}</button>
-                    </div>
-                  </details>
-                </>
-              ) : null}
-            </Section>
-
-            {box ? (
-              <details className="section">
-                <summary className="muted" style={{ cursor: "pointer" }}>{t("prov.title")}</summary>
-                <dl className="kv" style={{ marginTop: 8 }}>
-                  <dt>{t("prov.model")}</dt><dd>{box.detection?.model_id ?? box.source_model ?? "—"}</dd>
-                  <dt>{t("prov.origClass")}</dt><dd>{box.detection?.original_class ?? "—"}</dd>
-                  <dt>{t("prov.origScore")}</dt><dd>{fixed(box.detection?.original_score)}</dd>
-                  <dt>{t("prov.origin")}</dt><dd>{box.tracking?.origin ?? "—"}</dd>
-                  <dt>{t("prov.support")}</dt><dd>{box.tracking?.point_support?.points ?? "—"}</dd>
-                  <dt>Box id</dt><dd className="ellipsis">{box.id}</dd>
-                </dl>
-              </details>
-            ) : null}
-          </>
-        ) : null}
-      </div>
-
-      <div className="detail-actions">
-        <button className={`btn sm ${a.canSave ? "primary" : ""}`} disabled={!a.canSave} title="Ctrl+S" onClick={() => void saveTrack()}>
-          {a.pending ? <><Save size={13} /> {t("act.save")}</> : <><Check size={13} /> {t("top.saved")}</>}
-        </button>
-        <button className="btn sm" disabled={!a.canRevert} onClick={() => void revertTrack()}><Undo2 size={13} /> {t("act.revert")}</button>
-        <span className="grow" />
-        <button className={`btn sm resolve ${a.doneReady ? "ready" : ""}`} disabled={!a.canDecide} onClick={() => void decideObject("resolved")}>
-          <CheckCheck size={13} /> {a.open ? t("act.resolve") : obj?.status === "resolved" || missing?.status === "done" ? t("act.caseDone") : t("dt.clean")}
-        </button>
-        <button className="btn sm" disabled={!a.canDecide} onClick={() => void decideObject("ignored")}><CircleSlash size={13} /> {t("act.ignore")}</button>
-      </div>
+      {edit && (a.canSave || a.canRevert) ? (
+        <div className="row od-save">
+          <button className={`btn sm ${a.canSave ? "primary" : ""}`} disabled={!a.canSave} title="Ctrl+S" onClick={() => void saveTrack()}>
+            {a.pending ? <><Save size={13} /> {t("act.save")}</> : <><Check size={13} /> {t("top.saved")}</>}
+          </button>
+          <button className="btn sm" disabled={!a.canRevert} onClick={() => void revertTrack()}><Undo2 size={13} /> {t("act.revert")}</button>
+        </div>
+      ) : null}
     </div>
   );
 }

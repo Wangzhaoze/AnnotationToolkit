@@ -23,14 +23,14 @@ from PIL import Image
 
 from app.services.camera_review import ReviewConflict, save
 from app.services.camera_review_geometry import decode_mask, fingerprint
-from app.services.studio_geometry import (FAMILY, annotation_class, box_from_cluster, fit_to_points, from_world,
+from app.services.studio_geometry import (FAMILY, annotation_class, box_from_cluster, fit_to_points, from_world, in_front,
                                           interpolate_world, points_in_box, to_world, wrap, xyz)
-from app.services.studio_index import LayerIndex, world_yaw
+from app.services.studio_index import LayerIndex, pin_pose
 
 EDITABLE_FIELDS = ('class_name', 'center', 'size', 'yaw', 'roll', 'pitch', 'track_id', 'motion_state')
 MOTION_STATES = ('static', 'dynamic', 'uncertain')
 # A static object is filled into the frames where it would be seen: within the LiDAR
-# tracker's range (TrackingConfig.max_range_m) and with returns inside the box.
+# tracker's range (TrackingConfig.max_range_m), ahead of the sensor and with returns inside the box.
 STATIC_RANGE_M = 60.0
 # Camera-review issues and decisions are re-read at most this often (other tools may write
 # decisions); Studio's own decisions and frame writes refresh them at once.
@@ -130,8 +130,9 @@ class StudioService:
     def static_span(self, sid, track_id: str, w, q, size, max_range: float = STATIC_RANGE_M, min_points: int = STATIC_MIN_POINTS) -> dict:
         """Frames without a box of ``track_id`` where the object, pinned at map pose (w, q), would be seen.
 
-        Seen means within the tracker's range, with at least ``min_points`` returns inside the box,
-        and not already covered by another track (those frames are reported as ``overlaps``).
+        Seen means within the tracker's range and ahead of the sensor (``in_front``), with at least
+        ``min_points`` returns inside the box, and not already covered by another track (those
+        frames are reported as ``overlaps``).
         """
         poses = self.poses(sid)
         if poses is None:
@@ -147,6 +148,8 @@ class StudioService:
             if f in have:
                 continue
             box = dict(from_world(poses[f], w, q), size=size); c = xyz(box['center'])
+            if not in_front(box):
+                continue
             other = next((r['track_id'] for r in frames[f] if r.get('track_id') and r['track_id'] != track_id
                           and math.hypot(r['c'][0] - c[0], r['c'][1] - c[1]) < reach), None)
             if other:
@@ -402,15 +405,10 @@ class StudioService:
         rows = [r for _, r in self.index(sid).track_rows(track_id) if r.get('w') and r.get('q')]
         if not rows:
             raise ValueError('The track has no map-frame boxes to pin')
-        w = np.median(np.array([r['w'] for r in rows]), axis=0)
-        yaws = np.array([world_yaw(r) for r in rows])
-        # The axis is the doubled-angle mean; the side is the one most boxes face.
-        axis = 0.5 * math.atan2(np.sin(2 * yaws).mean(), np.cos(2 * yaws).mean())
-        facing = axis if np.cos(yaws - axis).sum() >= 0 else wrap(axis + math.pi)
-        medoid = min(rows, key=lambda r: abs(wrap(world_yaw(r) - facing)) + 0.05 * float(np.linalg.norm(np.array(r['w']) - w)))
+        w, q = pin_pose(rows)
         size = np.median(np.array([r['s'] for r in rows]), axis=0)
         cls = Counter(r['class_name'] for r in rows).most_common(1)[0][0]
-        return dict(track_id=track_id, w=w.tolist(), q=list(medoid['q']), size=dict(zip('xyz', size.tolist())), class_name=cls)
+        return dict(track_id=track_id, w=w.tolist(), q=q, size=dict(zip('xyz', size.tolist())), class_name=cls)
 
     def static_plan(self, sid) -> dict:
         """Read-only: pin every static track and find the frames it is seen in without a box (one pass over the frames)."""
@@ -438,6 +436,8 @@ class StudioService:
                 pts = None
                 for tid in todo:
                     pin = pins[tid]; box = dict(from_world(poses[f], pin['w'], pin['q']), size=pin['size']); c = xyz(box['center'])
+                    if not in_front(box):
+                        continue
                     reach = max(0.8, 0.6 * min(pin['size']['x'], pin['size']['y']))
                     other = next((r['track_id'] for r in frames[f] if r.get('track_id') and math.hypot(r['c'][0] - c[0], r['c'][1] - c[1]) < reach), None)
                     if other:

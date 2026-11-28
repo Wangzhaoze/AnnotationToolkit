@@ -17,7 +17,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 CACHE_VERSION = 3
-FILL_ORIGINS = {'gap_fill', 'backfill', 'forward_fill'}
+FILL_ORIGINS = {'gap_fill', 'backfill', 'forward_fill', 'static_fill'}
 # Motion from the map positions of a track: 90th-percentile distance from its median
 # position. Below the first value the object is static, above the second it moves;
 # in between the tracker's own label decides.
@@ -45,6 +45,18 @@ def world_yaw(row: dict) -> float | None:
     if not row.get('q'):
         return None
     return float(Rotation.from_quat(row['q']).as_euler('xyz')[2])
+
+
+def pin_pose(rows: list[dict]) -> tuple[np.ndarray, list[float]]:
+    """One map pose (centre, quaternion) for a static object from its boxes' map poses ``w`` / ``q``:
+    the median position and the orientation of the box closest to the heading most boxes face."""
+    w = np.median(np.array([r['w'] for r in rows]), axis=0)
+    yaws = np.array([world_yaw(r) for r in rows])
+    # The axis is the doubled-angle mean; the side is the one most boxes face.
+    axis = 0.5 * math.atan2(np.sin(2 * yaws).mean(), np.cos(2 * yaws).mean())
+    facing = axis if np.cos(yaws - axis).sum() >= 0 else _wrap(axis + math.pi)
+    medoid = min(rows, key=lambda r: abs(_wrap(world_yaw(r) - facing)) + 0.05 * float(np.linalg.norm(np.array(r['w']) - w)))
+    return w, list(medoid['q'])
 
 
 class LayerIndex:
@@ -145,18 +157,20 @@ class LayerIndex:
                     if not tid:
                         continue
                     t = tracks.setdefault(tid, dict(track_id=tid, classes=Counter(), frames=[], stages=Counter(), manual=0, accepted=0, motion=Counter(),
-                                                    set_motion=Counter(), positions=[]))
+                                                    set_motion=Counter(), tracked_motion=Counter(), positions=[]))
                     t['classes'][row['class_name']] += 1; t['frames'].append(i); t['stages'][row.get('origin') or row.get('stage') or 'unknown'] += 1
                     t['manual'] += row['manual']; t['accepted'] += row['accepted']; t['motion'][row.get('motion') or 'unknown'] += 1
                     if row.get('ms') == 'manual' and row.get('motion'):
                         t['set_motion'][row['motion']] += 1
+                    elif row.get('ms') == 'tracking' and row.get('motion'):
+                        t['tracked_motion'][row['motion']] += 1
                     if row.get('w'):
                         t['positions'].append(row['w'][:2])
             for t in tracks.values():
                 t['class_name'] = t['classes'].most_common(1)[0][0]; t['first'] = t['frames'][0]; t['last'] = t['frames'][-1]; t['count'] = len(t['frames'])
                 t['class_flicker'] = len(t['classes']) > 1; t['motion_state'] = t['motion'].most_common(1)[0][0]
                 t['motion'], t['motion_source'], t['spread'] = _classify(t)
-                t['classes'] = dict(t['classes']); t['stages'] = dict(t['stages']); t.pop('set_motion'); t.pop('positions')
+                t['classes'] = dict(t['classes']); t['stages'] = dict(t['stages']); t.pop('set_motion'); t.pop('tracked_motion'); t.pop('positions')
             self._tracks = tracks
             return tracks
 
@@ -273,7 +287,8 @@ def _runs(values: list[int]) -> list[list[int]]:
 
 
 def _classify(t: dict) -> tuple[str, str, float]:
-    """static / moving / uncertain: a motion set in the Studio wins, else the map positions decide."""
+    """static / moving / uncertain: a motion set in the Studio wins, then the Studio tracking
+    pipeline's (its static step links and checks whole objects), else the map positions decide."""
     spread = 0.0
     if len(t['positions']) >= 3:
         xy = np.asarray(t['positions'], dtype=float)
@@ -281,6 +296,9 @@ def _classify(t: dict) -> tuple[str, str, float]:
     if t['set_motion']:
         label = t['set_motion'].most_common(1)[0][0]
         return ('static' if label == 'static' else 'moving'), 'manual', round(spread, 2)
+    if t['tracked_motion']:
+        label = t['tracked_motion'].most_common(1)[0][0]
+        return ('static' if label == 'static' else 'moving' if label == 'dynamic' else 'uncertain'), 'auto', round(spread, 2)
     if len(t['positions']) < 3:
         return 'uncertain', 'auto', round(spread, 2)
     low, high = MOTION_SPREAD['vehicle' if _family(t['class_name']) == 'vehicle' else 'other']

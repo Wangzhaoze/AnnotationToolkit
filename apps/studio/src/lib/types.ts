@@ -317,8 +317,13 @@ export interface PipelineRoute {
 
 export interface PipelineSettings {
   detection: { routes: PipelineRoute[] };
-  filter: { min_range_m: number; max_range_m: number; min_points: number; class_competition: boolean; overlap: "priority" | "score"; overlap_ratio: number };
-  tracking: { association_m: number; max_gap_frames: number; min_frames: number; size_top_k: number; cross_class: boolean };
+  filter: { front_only: boolean; min_range_m: number; max_range_m: number; min_points: number; class_competition: boolean; overlap: "priority" | "score"; overlap_ratio: number };
+  tracking: {
+    association_m: number; max_gap_frames: number; velocity_window: number; z_gate_m: number; min_frames: number; size_top_k: number; cross_class: boolean;
+    keep_edits: boolean;
+    static_link: boolean; static_classes: string[]; static_radius_m: number; static_window_frames: number; static_min_frames: number;
+    static_spread_m: number; static_speed_mps: number; static_pin: boolean; static_fill: boolean; static_fill_points: number; static_fill_frames: number;
+  };
 }
 
 export interface PipelineJob {
@@ -343,6 +348,8 @@ export interface PipelineStatus {
     classes?: Record<string, { tracks: number; boxes: number }>;
     dropped?: Record<string, number>;
     motion?: Record<string, number>;
+    static?: { objects: number; boxes: number; linked: number; filled: number; pinned: boolean };
+    kept?: { layer: string; tracks: number; boxes: number; deleted: number; covered: number } | null;
   };
   job: PipelineJob | null;
   active_layer: string | null;

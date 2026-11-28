@@ -9,16 +9,17 @@ import { SYNC_OFF } from "../sync";
 
 const REASONS: Record<string, Key> = {
   below_score: "pl.reason.below_score", class_competition: "pl.reason.class_competition", out_of_range: "pl.reason.out_of_range",
-  few_points: "pl.reason.few_points", overlap: "pl.reason.overlap", short_tracks: "pl.reason.short_tracks", low_score_tracks: "pl.reason.low_score_tracks",
+  few_points: "pl.reason.few_points", overlap: "pl.reason.overlap", behind: "pl.reason.behind", short_tracks: "pl.reason.short_tracks", low_score_tracks: "pl.reason.low_score_tracks",
 };
 const shortModel = (id: string) => id.replace(/^openpcdet_radelft_/, "");
 
-function Num({ value, step, min, max, onChange, disabled, width = 58 }: {
-  value: number; step: number; min?: number; max?: number; onChange: (v: number) => void; disabled?: boolean; width?: number;
+/** Number input; with ``zero`` set, 0 shows as that symbol (e.g. ∞ for no limit) and clearing the field sets 0. */
+function Num({ value, step, min, max, onChange, disabled, width = 58, zero }: {
+  value: number; step: number; min?: number; max?: number; onChange: (v: number) => void; disabled?: boolean; width?: number; zero?: string;
 }) {
   return (
-    <input className="input mono" style={{ width }} type="number" value={value} step={step} min={min} max={max} disabled={disabled}
-      onChange={(e) => e.target.value !== "" && onChange(Number(e.target.value))} onKeyDown={(e) => e.stopPropagation()} />
+    <input className="input mono" style={{ width }} type="number" value={zero && value === 0 ? "" : value} placeholder={zero} step={step} min={min} max={max} disabled={disabled}
+      onChange={(e) => (e.target.value !== "" ? onChange(Number(e.target.value)) : zero && onChange(0))} onKeyDown={(e) => e.stopPropagation()} />
   );
 }
 
@@ -175,6 +176,7 @@ export default function PipelinePanel() {
 
   const job = status.job;
   const busy = (kind: string) => running && job?.kind === kind;
+  const staticOff = readOnly || !draft.tracking.static_link;
   const det = status.detection;
   const enabledModels = [...new Set(draft.detection.routes.filter((r) => r.enabled).map((r) => r.model))];
   const missing = enabledModels.filter((m) => !det?.models[m]?.complete);
@@ -233,6 +235,7 @@ export default function PipelinePanel() {
               </div>
             </Field>
           </div>
+          <label className="row pl-check"><input type="checkbox" checked={draft.filter.front_only} disabled={readOnly} onChange={(e) => setFilter({ front_only: e.target.checked })} /> {t("pl.frontOnly")}</label>
           <label className="row pl-check"><input type="checkbox" checked={draft.filter.class_competition} disabled={readOnly} onChange={(e) => setFilter({ class_competition: e.target.checked })} /> {t("pl.competition")}</label>
           <div className="row" style={{ marginTop: 8 }}>
             <button className="btn sm" disabled={!detected || previewing} onClick={() => void doPreview()}>{previewing ? <Loader2 size={12} className="spin" /> : <Filter size={12} />} {t("pl.preview")}</button>
@@ -251,10 +254,40 @@ export default function PipelinePanel() {
           <div className="pl-grid">
             <Field label={t("pl.association")}><Num value={draft.tracking.association_m} step={0.1} min={0.2} disabled={readOnly} onChange={(v) => setTracking({ association_m: v })} /></Field>
             <Field label={t("pl.maxGap")}><Num value={draft.tracking.max_gap_frames} step={1} min={0} disabled={readOnly} onChange={(v) => setTracking({ max_gap_frames: Math.round(v) })} /></Field>
+            <Field label={t("pl.velocityWindow")}><Num value={draft.tracking.velocity_window} step={1} min={2} max={30} disabled={readOnly} onChange={(v) => setTracking({ velocity_window: Math.round(v) })} /></Field>
+            <Field label={t("pl.zGate")}><Num value={draft.tracking.z_gate_m} step={0.1} min={0.2} max={5} disabled={readOnly} onChange={(v) => setTracking({ z_gate_m: v })} /></Field>
             <Field label={t("pl.minFrames")}><Num value={draft.tracking.min_frames} step={1} min={1} disabled={readOnly} onChange={(v) => setTracking({ min_frames: Math.round(v) })} /></Field>
             <Field label={t("pl.sizeTopK")}><Num value={draft.tracking.size_top_k} step={1} min={1} disabled={readOnly} onChange={(v) => setTracking({ size_top_k: Math.round(v) })} /></Field>
           </div>
           <label className="row pl-check"><input type="checkbox" checked={draft.tracking.cross_class} disabled={readOnly} onChange={(e) => setTracking({ cross_class: e.target.checked })} /> {t("pl.crossClass")}</label>
+          <label className="row pl-check"><input type="checkbox" checked={draft.tracking.keep_edits} disabled={readOnly} onChange={(e) => setTracking({ keep_edits: e.target.checked })} /> {t("pl.keepEdits")}</label>
+          <div className={`pl-sub${draft.tracking.static_link ? "" : " off"}`}>
+            <label className="row pl-check"><input type="checkbox" checked={draft.tracking.static_link} disabled={readOnly} onChange={(e) => setTracking({ static_link: e.target.checked })} /> <b>{t("pl.static")}</b></label>
+            <div className="pl-classes">
+              {status.labels.map((l) => {
+                const on = draft.tracking.static_classes.includes(l);
+                return (
+                  <button key={l} className={`chip click${on ? " on" : ""}`} disabled={readOnly || !draft.tracking.static_link}
+                    onClick={() => setTracking({ static_classes: on ? draft.tracking.static_classes.filter((x) => x !== l) : [...draft.tracking.static_classes, l] })}>
+                    {className(l, lang)}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="pl-grid">
+              <Field label={t("pl.staticRadius")}><Num value={draft.tracking.static_radius_m} step={0.1} min={0.2} max={5} disabled={staticOff} onChange={(v) => setTracking({ static_radius_m: v })} /></Field>
+              <Field label={t("pl.staticWindow")}><Num value={draft.tracking.static_window_frames} step={10} min={0} zero="∞" disabled={staticOff} onChange={(v) => setTracking({ static_window_frames: Math.round(v) })} /></Field>
+              <Field label={t("pl.staticMinFrames")}><Num value={draft.tracking.static_min_frames} step={1} min={1} disabled={staticOff} onChange={(v) => setTracking({ static_min_frames: Math.round(v) })} /></Field>
+              <Field label={t("pl.staticSpread")}><Num value={draft.tracking.static_spread_m} step={0.1} min={0.1} max={3} disabled={staticOff} onChange={(v) => setTracking({ static_spread_m: v })} /></Field>
+              <Field label={t("pl.staticSpeed")}><Num value={draft.tracking.static_speed_mps} step={0.1} min={0.05} max={3} disabled={staticOff} onChange={(v) => setTracking({ static_speed_mps: v })} /></Field>
+              <Field label={t("pl.staticFillPoints")}><Num value={draft.tracking.static_fill_points} step={1} min={1} disabled={staticOff || !draft.tracking.static_fill} onChange={(v) => setTracking({ static_fill_points: Math.round(v) })} /></Field>
+              <Field label={t("pl.staticFillWindow")}><Num value={draft.tracking.static_fill_frames} step={10} min={0} zero="∞" disabled={staticOff || !draft.tracking.static_fill} onChange={(v) => setTracking({ static_fill_frames: Math.round(v) })} /></Field>
+            </div>
+            <div className="row" style={{ gap: 14 }}>
+              <label className="row pl-check"><input type="checkbox" checked={draft.tracking.static_pin} disabled={staticOff} onChange={(e) => setTracking({ static_pin: e.target.checked })} /> {t("pl.staticPin")}</label>
+              <label className="row pl-check"><input type="checkbox" checked={draft.tracking.static_fill} disabled={staticOff} onChange={(e) => setTracking({ static_fill: e.target.checked })} /> {t("pl.staticFill")}</label>
+            </div>
+          </div>
           <div className="row" style={{ marginTop: 8 }}>
             <button className={`btn sm${detected && !staged ? " primary" : ""}`} disabled={readOnly || running || !detected} onClick={() => void run(() => api.pipelineTrack(sid, draft))}>
               {busy("track") ? <Loader2 size={12} className="spin" /> : <RouteIcon size={12} />} {t("pl.trackRun")}
@@ -271,6 +304,13 @@ export default function PipelinePanel() {
                 ))}
               </div>
               <Counts rows={Object.entries(status.tracking.classes ?? {}).sort((a, b) => b[1].tracks - a[1].tracks).map(([k, v]) => [className(k, lang), v.tracks] as [string, number])} />
+              {status.tracking.static || status.tracking.kept ? (
+                <Counts rows={[
+                  ...(status.tracking.static ? [[t("pl.res.static"), status.tracking.static.objects], [t("pl.res.linked"), status.tracking.static.linked],
+                    [t("pl.res.filled"), status.tracking.static.filled]] as [string, number][] : []),
+                  ...(status.tracking.kept ? [[t("pl.res.kept"), status.tracking.kept.tracks], [t("pl.res.deleted"), status.tracking.kept.deleted]] as [string, number][] : []),
+                ]} />
+              ) : null}
               <div className="pl-removed"><span className="faint">{t("pl.removed")}</span><Counts rows={removedRows(status.tracking.dropped ?? {})} /></div>
             </>
           ) : null}

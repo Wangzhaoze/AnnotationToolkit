@@ -30,8 +30,8 @@ from scipy.optimize import linear_sum_assignment
 from scipy.spatial import cKDTree
 
 from app.services.camera_review import save
-from app.services.studio_geometry import FAMILY, to_world, vec
-from app.services.studio_index import MOTION_SPREAD
+from app.services.studio_geometry import FAMILY, from_world, in_front, points_in_box, to_world, vec, world_quaternion, xyz
+from app.services.studio_index import MOTION_SPREAD, pin_pose
 from app.services.studio_tracklist import parse_csv, to_csv
 
 RAW_FLOOR = 0.1
@@ -50,11 +50,17 @@ DEFAULT_SETTINGS = dict(
         dict(id='nuscenes', model='openpcdet_radelft_voxelnext_nuscenes_radelft32', enabled=True, min_score=0.3, track_min_score=0.5,
              classes={'truck': 'van', 'bus': 'bus', 'motorcycle': 'motorcycle'}),
     ]),
-    filter=dict(min_range_m=2.5, max_range_m=60.0, min_points=5, class_competition=True, overlap='priority', overlap_ratio=0.5),
-    tracking=dict(association_m=2.0, max_gap_frames=10, min_frames=3, size_top_k=5, cross_class=True),
+    filter=dict(front_only=True, min_range_m=2.5, max_range_m=60.0, min_points=5, class_competition=True, overlap='priority', overlap_ratio=0.5),
+    tracking=dict(association_m=2.0, max_gap_frames=10, velocity_window=5, z_gate_m=1.5, min_frames=3, size_top_k=5, cross_class=True,
+                  keep_edits=True,
+                  static_link=True, static_classes=['car', 'van', 'truck', 'bus', 'bicycle', 'motorcycle'], static_radius_m=1.0,
+                  static_window_frames=0, static_min_frames=3, static_spread_m=0.8, static_speed_mps=0.5,
+                  static_pin=True, static_fill=True, static_fill_points=3, static_fill_frames=50),
 )
 LIMITS = dict(min_range_m=(0, 20), max_range_m=(5, 150), min_points=(0, 200), overlap_ratio=(0.05, 1.0),
-              association_m=(0.2, 10), max_gap_frames=(0, 50), min_frames=(1, 100), size_top_k=(1, 50))
+              association_m=(0.2, 10), max_gap_frames=(0, 50), velocity_window=(2, 30), z_gate_m=(0.2, 5), min_frames=(1, 100), size_top_k=(1, 50),
+              static_radius_m=(0.2, 5), static_window_frames=(0, 10000), static_min_frames=(1, 100), static_spread_m=(0.1, 3),
+              static_speed_mps=(0.05, 3), static_fill_points=(1, 100), static_fill_frames=(0, 10000))
 
 
 def now() -> str:
@@ -147,6 +153,8 @@ def filter_frame(routes: list[tuple[dict, dict]], cfg: dict, stats: Counter) -> 
             label = route['classes'].get(names[k])
             if not label:
                 continue
+            if cfg['front_only'] and _corners(*_bev(boxes[k]))[:, 0].max() <= 0:
+                stats['behind'] += 1; continue
             rng = math.hypot(boxes[k][0], boxes[k][1])
             if rng < cfg['min_range_m'] or rng > cfg['max_range_m']:
                 stats['out_of_range'] += 1; continue
@@ -186,12 +194,12 @@ def link_tracks(frames: list[list[dict]], times: np.ndarray, poses: np.ndarray, 
         active = [t for t in tracks if i - t['obs'][-1][0] <= cfg['max_gap_frames'] + 1]
         cost = np.full((len(active), len(cands)), 1e6)
         for a, t in enumerate(active):
-            pred = _predict(t, frames, times, i)
+            pred = _predict(t, frames, times, i, cfg['velocity_window'])
             for b, c in enumerate(cands):
                 if group(c) != t['group']:
                     continue
                 d = float(np.linalg.norm((c['w'] - pred)[:2]))
-                if d <= cfg['association_m'] and abs(c['w'][2] - pred[2]) <= 1.5:
+                if d <= cfg['association_m'] and abs(c['w'][2] - pred[2]) <= cfg['z_gate_m']:
                     cost[a, b] = d
         matched = set()
         if cost.size:
@@ -204,11 +212,12 @@ def link_tracks(frames: list[list[dict]], times: np.ndarray, poses: np.ndarray, 
     return [t['obs'] for t in tracks]
 
 
-def _predict(track: dict, frames, times, i) -> np.ndarray:
+def _predict(track: dict, frames, times, i, window: int) -> np.ndarray:
+    """Position at frame i from the velocity over the track's last ``window`` observations."""
     obs = track['obs']; fi, bi = obs[-1]; last = frames[fi][bi]['w']
     if len(obs) < 2:
         return last
-    fj, bj = obs[max(0, len(obs) - 5)]
+    fj, bj = obs[max(0, len(obs) - window)]
     dt = times[fi] - times[fj]
     if dt <= 0:
         return last
@@ -219,9 +228,75 @@ def _predict(track: dict, frames, times, i) -> np.ndarray:
     return last + v * (times[i] - times[fi])
 
 
-def summarize_track(cands: list[dict], cfg: dict) -> dict | None:
-    """Class, fixed size and motion of one track, or None when it is not confirmed."""
-    if len(cands) < cfg['min_frames']:
+def spread(xy: np.ndarray) -> float:
+    """90th-percentile distance of map positions from their median (m)."""
+    return float(np.percentile(np.linalg.norm(xy - np.median(xy, axis=0), axis=1), 90)) if len(xy) else 0.0
+
+
+def speed(xy: np.ndarray, t: np.ndarray) -> float:
+    """Least-squares speed of map positions over time (m/s); 0 below two distinct times."""
+    dt = t - t.mean(); var = float((dt ** 2).sum())
+    return float(np.linalg.norm(dt @ (xy - xy.mean(axis=0)) / var)) if var > 1e-9 else 0.0
+
+
+def link_static(tracks: list[list[tuple[int, int]]], frames: list[list[dict]], times: np.ndarray, cfg: dict) -> tuple[list, list]:
+    """Join the pieces of standing objects into one track each; boxes are not changed.
+
+    A piece (a track of ``link_tracks``) may stand still when its class is one of
+    ``static_classes`` and its map positions stay within ``static_spread_m``. Longer pieces
+    go first; each joins the nearest object of its class family within ``static_radius_m``
+    that has no box in the same frames and is at most ``static_window_frames`` frames away
+    (0: any distance). An object is static with ``static_min_frames`` boxes, a spread within
+    ``static_spread_m`` and a speed within ``static_speed_mps``; the pieces of other objects
+    stay separate tracks. Returns (static objects as ([(frame, candidate)], pieces), other tracks).
+    """
+    group = (lambda c: family(c['label'])) if cfg['cross_class'] else (lambda c: c['label'])
+    allowed = set(cfg['static_classes']); radius = cfg['static_radius_m']; window = cfg['static_window_frames']
+    pieces, rest = [], []
+    for obs in tracks:
+        cands = [frames[i][b] for i, b in obs]
+        xy = np.array([c['w'][:2] for c in cands])
+        if Counter(c['label'] for c in cands).most_common(1)[0][0] in allowed and spread(xy) <= cfg['static_spread_m']:
+            pieces.append(dict(obs=obs, group=group(cands[0]), xy=xy, t=times[[i for i, _ in obs]], med=np.median(xy, axis=0),
+                               frames={i for i, _ in obs}, first=obs[0][0], last=obs[-1][0]))
+        else:
+            rest.append(obs)
+    still = lambda xy, t: spread(xy) <= cfg['static_spread_m'] and speed(xy, t) <= cfg['static_speed_mps']
+    cell = lambda p: (int(math.floor(p[0] / radius)), int(math.floor(p[1] / radius)))
+    grid: dict[tuple, list[int]] = defaultdict(list); objects = []
+    for p in sorted(pieces, key=lambda p: (-len(p['obs']), p['first'])):
+        (cx, cy), near = cell(p['med']), []
+        for key in ((cx + dx, cy + dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1)):
+            for k in grid.get(key, ()):
+                o = objects[k]
+                if o['group'] != p['group'] or o['frames'] & p['frames']:
+                    continue
+                if window and max(p['first'] - o['last'], o['first'] - p['last']) > window:
+                    continue
+                d = float(np.linalg.norm(o['med'] - p['med']))
+                if d <= radius:
+                    near.append((d, k))
+        # The nearest object that still stands still with this piece added.
+        best = next((k for _, k in sorted(near) if still(np.vstack([objects[k]['xy'], p['xy']]), np.concatenate([objects[k]['t'], p['t']]))), None)
+        if best is None:
+            objects.append(dict(p, pieces=[p['obs']], frames=set(p['frames']))); grid[cell(p['med'])].append(len(objects) - 1)
+            continue
+        o = objects[best]; grid[cell(o['med'])].remove(best)
+        o['pieces'].append(p['obs']); o['frames'] |= p['frames']; o['xy'] = np.vstack([o['xy'], p['xy']]); o['t'] = np.concatenate([o['t'], p['t']])
+        o['med'] = np.median(o['xy'], axis=0); o['first'] = min(o['first'], p['first']); o['last'] = max(o['last'], p['last'])
+        grid[cell(o['med'])].append(best)
+    static = []
+    for o in objects:
+        if sum(map(len, o['pieces'])) >= cfg['static_min_frames'] and still(o['xy'], o['t']):
+            static.append((sorted(x for piece in o['pieces'] for x in piece), len(o['pieces'])))
+        else:
+            rest.extend(o['pieces'])
+    return static, rest
+
+
+def summarize_track(cands: list[dict], cfg: dict, static: bool = False) -> dict | None:
+    """Class, fixed size and motion of one track (or static object), or None when it is not confirmed."""
+    if not static and len(cands) < cfg['min_frames']:
         return None
     if not any(c['score'] >= c['track_min_score'] for c in cands):
         return dict(rejected='low_peak_score')
@@ -232,10 +307,10 @@ def summarize_track(cands: list[dict], cfg: dict) -> dict | None:
     sized = sorted((c for c in cands if c['label'] == label), key=lambda c: -c['score'])[:cfg['size_top_k']]
     size = np.median(np.array([c['box'][3:6] for c in sized]), axis=0)
     xy = np.array([c['w'][:2] for c in cands])
-    spread = float(np.percentile(np.linalg.norm(xy - np.median(xy, axis=0), axis=1), 90)) if len(xy) >= 3 else 0.0
+    moved = spread(xy) if len(xy) >= 3 else 0.0
     low, high = MOTION_SPREAD['vehicle' if family(label) == 'vehicle' else 'other']
-    motion = 'static' if spread <= low else 'dynamic' if spread >= high else 'uncertain'
-    return dict(label=label, size=size, motion=motion, spread=spread, peak=max(c['score'] for c in cands))
+    motion = 'static' if static or moved <= low else 'dynamic' if moved >= high else 'uncertain'
+    return dict(label=label, size=size, motion=motion, spread=moved, peak=max(c['score'] for c in cands), static=static)
 
 
 # ------------------------------------------------------------------- service
@@ -306,6 +381,8 @@ class PipelineService:
                     lo, hi = LIMITS[key]; value = type(out[part][key])(np.clip(float(value), lo, hi))
                 elif key == 'overlap':
                     value = 'score' if value == 'score' else 'priority'
+                elif key == 'static_classes':
+                    value = [c for c in LABELS if c in set(value or [])]
                 else:
                     value = bool(value)
                 out[part][key] = value
@@ -336,7 +413,7 @@ class PipelineService:
                 r = load(report)
                 tracking = dict(run_id=state['tracking'], status=load(run).get('status') if run.is_file() else None, created=r.get('created'),
                                 detection_run=r.get('detection_run'), totals=r.get('totals'), classes=r.get('classes'), dropped=r.get('dropped'),
-                                motion=r.get('motion'), settings=r.get('settings'))
+                                motion=r.get('motion'), static=r.get('static'), kept=r.get('kept'), settings=r.get('settings'))
         with self.lock:
             job = self.jobs.get(sid)
             job = {k: v for k, v in job.items() if k != 'cancel'} if job else None
@@ -510,36 +587,62 @@ class PipelineService:
         job['message'] = 'filter'
         frames, stats, det_run = self._candidates(sid, settings)
         times = np.array([float(adapter.get_frame_summary(i)['timestamp']) for i in range(total)])
-        cfg = settings['tracking']; job['message'] = 'link'
+        cfg = settings['tracking']
+        edits = self._edits(sid, det_run, frames, poses, cfg, settings['filter']) if cfg['keep_edits'] else None
+        job['message'] = 'link'
         tracks = link_tracks(frames, times, poses, cfg)
+        static, tracks = link_static(tracks, frames, times, cfg) if cfg['static_link'] else ([], tracks)
         summaries, dropped = [], Counter()
-        for obs in sorted(tracks, key=lambda o: o[0]):
+        for obs, pieces in static:
+            info = summarize_track([frames[i][b] for i, b in obs], cfg, static=True)
+            if 'rejected' in info:
+                dropped['low_score_track_boxes'] += len(obs); dropped['low_score_tracks'] += 1; continue
+            summaries.append(dict(info, obs=obs, pieces=pieces))
+        for obs in tracks:
             info = summarize_track([frames[i][b] for i, b in obs], cfg)
             if info is None:
                 dropped['short_track_boxes'] += len(obs); dropped['short_tracks'] += 1; continue
             if 'rejected' in info:
                 dropped['low_score_track_boxes'] += len(obs); dropped['low_score_tracks'] += 1; continue
-            info['track_id'] = f'T{len(summaries) + 1:05d}'; info['obs'] = obs; summaries.append(info)
+            if cfg['static_link'] and info['motion'] == 'static' and info['label'] in cfg['static_classes']:
+                info['motion'] = 'uncertain'  # still-looking, but not confirmed by the static step
+            summaries.append(dict(info, obs=obs, pieces=1))
+        reserved = edits['tracks'] if edits else set(); number = 0
+        for info in sorted(summaries, key=lambda s: s['obs'][0]):
+            number += 1
+            while f'T{number:05d}' in reserved:
+                number += 1
+            info['track_id'] = f'T{number:05d}'; info['frames'] = {i for i, _ in info['obs']}; info['filled'] = 0
+            if info['static']:
+                info['pin'] = pin_pose([dict(w=frames[i][b]['w'].tolist(), q=world_quaternion(poses[i], dict(yaw=frames[i][b]['box'][6]))) for i, b in info['obs']])
         try:
             world_frame = adapter.get_tracking_pose_info(0).get('world_frame')
         except Exception:
             world_frame = None
-        out: list[list[dict]] = [[] for _ in range(total)]
+        out: list[list[dict]] = [list(edits['boxes'].get(i, [])) if edits else [] for i in range(total)]
         for info in summaries:
+            pinned = info['static'] and cfg['static_pin']
             for i, b in info['obs']:
                 c = frames[i][b]; x, y, z, l, w, h, yaw = c['box']
-                box = dict(id=f"{c['route']}-{i}-{c['k']}", class_name=info['label'], score=round(c['score'], 4),
-                           center=vec((x, y, z)), size=vec(info['size']), yaw=yaw, roll=0.0, pitch=0.0, source_model=c['model'],
-                           coord_frame='lidar', track_id=info['track_id'], motion_state=info['motion'], world_frame=world_frame, source_stage='detected',
+                pose = from_world(poses[i], *info['pin']) if pinned else dict(center=vec((x, y, z)), yaw=yaw, roll=0.0, pitch=0.0)
+                box = dict(id=f"{c['route']}-{i}-{c['k']}", class_name=info['label'], score=round(c['score'], 4), **pose, size=vec(info['size']),
+                           source_model=c['model'], coord_frame='lidar', track_id=info['track_id'], motion_state=info['motion'], world_frame=world_frame,
+                           source_stage='detected',
                            detection=dict(route=c['route'], model_id=c['model'], original_class=c['native'], original_score=c['score'],
-                                          original_size=vec((l, w, h)), detection_run=det_run),
+                                          original_center=vec((x, y, z)), original_yaw=yaw, original_size=vec((l, w, h)), detection_run=det_run),
                            tracking=dict(origin='measurement', pipeline_run=run, fixed_dimensions=True, observations=len(info['obs']),
-                                         point_support=dict(points=c['points']), review_status='automatic_unreviewed'))
+                                         point_support=dict(points=c['points']), review_status='automatic_unreviewed', motion_source='tracking', pinned=pinned))
+                if settings['filter']['front_only'] and not in_front(box):
+                    stats['behind'] += 1; continue  # with the track's size or pinned pose it lies behind the sensor
                 box.update(to_world(poses[i], box))
                 out[i].append(box)
+        if cfg['static_fill']:
+            job['message'] = 'fill'
+            self._fill(sid, run, [s for s in summaries if s['static']], out, poses, cfg, settings['filter'], world_frame, job)
         layer = self._layer_dir(sid, run); (layer / 'frames').mkdir(parents=True, exist_ok=True)
-        save(layer / 'run.json', dict(run_id=run, status='staging', parent_layer=None, method='studio_pipeline', detection_run=det_run, config=settings))
-        job['message'] = 'write'
+        save(layer / 'run.json', dict(run_id=run, status='staging', parent_layer=None, method='studio_pipeline', detection_run=det_run, config=settings,
+                                      kept_edits_from=edits['layer'] if edits else None))
+        job['message'] = 'write'; job['done'] = 0
         for i, boxes in enumerate(out):
             if job['cancel']:
                 return dict(run_id=run)
@@ -547,21 +650,120 @@ class PipelineService:
                            meta=dict(detection_completed=True, tracking_run_id=run, tracking_method='studio_pipeline'))
             (layer / 'frames' / f'{i:06d}.json').write_text(json.dumps(payload, allow_nan=False), encoding='utf-8')
             job['done'] = i + 1
-        classes = Counter(); boxes = Counter(); motion = Counter()
-        for info in summaries:
-            classes[info['label']] += 1; boxes[info['label']] += len(info['obs']); motion[info['motion']] += 1
+        labels, motions, boxes = {}, defaultdict(Counter), Counter()
+        for rows in out:
+            for b in rows:
+                labels[b['track_id']] = b['class_name']; motions[b['track_id']][b.get('motion_state') or 'uncertain'] += 1; boxes[b['class_name']] += 1
+        classes = Counter(labels.values()); motion = Counter(m.most_common(1)[0][0] for m in motions.values())
+        statics = [s for s in summaries if s['static']]
         report = dict(run_id=run, created=now(), detection_run=det_run, settings=settings, method='studio_pipeline',
-                      totals=dict(tracks=len(summaries), boxes=sum(boxes.values()), candidates=sum(map(len, frames))),
+                      totals=dict(tracks=len(labels), boxes=sum(boxes.values()), candidates=sum(map(len, frames))),
                       classes={k: dict(tracks=classes[k], boxes=boxes[k]) for k in classes}, motion=dict(motion),
+                      static=dict(objects=len(statics), boxes=sum(len(s['obs']) for s in statics), linked=sum(s['pieces'] > 1 for s in statics),
+                                  filled=sum(s['filled'] for s in statics), pinned=bool(cfg['static_pin'])),
+                      kept=dict(layer=edits['layer'], tracks=len(edits['tracks']), boxes=sum(map(len, edits['boxes'].values())),
+                                deleted=len(edits['deleted']), covered=edits['covered'], behind=edits['behind']) if edits else None,
                       dropped=dict(dropped, **{k: v for k, v in stats.items() if not k.startswith('kept:')}),
                       tracks=[dict(track_id=t['track_id'], class_name=t['label'], size=vec(t['size']), motion_state=t['motion'],
                                    spread=round(t['spread'], 3), peak_score=round(t['peak'], 4), first=t['obs'][0][0], last=t['obs'][-1][0],
-                                   boxes=len(t['obs'])) for t in summaries])
+                                   boxes=len(t['obs']), pieces=t['pieces'], filled=t['filled']) for t in summaries])
         save(layer / 'report.json', report)
         save(layer / 'run.json', dict(load(layer / 'run.json'), status='staged'))
         with self.lock:
             state = self._state(sid); state['tracking'] = run; self._save_state(sid, state)
-        return dict(run_id=run, tracks=len(summaries), boxes=sum(boxes.values()))
+        return dict(run_id=run, tracks=len(labels), boxes=sum(boxes.values()))
+
+    def _edits(self, sid, det_run: str, frames: list[list[dict]], poses: np.ndarray, cfg: dict, area: dict) -> dict:
+        """Studio edits of the active annotations, kept through a new tracking run.
+
+        Tracks with an edited or accepted box are copied as they are (with the filter's
+        ``front_only``, without their boxes entirely behind the sensor), and the detections they
+        cover are left out: those in the same frame overlapping their boxes and, for a static
+        track, those of its family within ``static_radius_m`` of its place in any frame.
+        Detections deleted in the Studio from a layer of the same detection run stay deleted.
+        """
+        index = self.studio.index(sid); rows = index.ensure(); tracks = index.tracks(); layers = index._layers()
+        edited = {tid for tid, t in tracks.items() if t['manual']}
+        kept: dict[int, list[dict]] = {}
+        for i, frame in enumerate(rows):
+            if any(r.get('track_id') in edited for r in frame):
+                kept[i] = [b for b in load(index._dir(index.source[i]) / f'{i:06d}.json').get('annotations', []) if b.get('track_id') in edited]
+        behind = 0
+        if area['front_only']:
+            for i, boxes in kept.items():
+                ahead = [b for b in boxes if in_front(b)]
+                behind += len(boxes) - len(ahead); kept[i] = ahead
+        deleted: set[str] = set()
+        for layer in layers[1:-1]:
+            manifest = self._layer_dir(sid, layer) / 'run.json'
+            info = load(manifest) if manifest.is_file() else {}
+            if info.get('method') == 'studio_pipeline' and info.get('detection_run') == det_run:
+                current = {r['id'] for frame in rows for r in frame}
+                deleted = {r['id'] for frame in index._load_layer(layer, set(range(len(rows)))).values() for r in frame} - current
+                break
+        places = [(family(tracks[tid]['class_name']), np.median(np.array([r['w'][:2] for _, r in index.track_rows(tid) if r.get('w')]), axis=0))
+                  for tid in edited if tracks[tid]['motion'] == 'static' and any(r.get('w') for _, r in index.track_rows(tid))]
+        covered = 0
+        for i, cands in enumerate(frames):
+            mine = [(b['center']['x'], b['center']['y'], b['size']['x'], b['size']['y'], b.get('yaw') or 0.0) for b in kept.get(i, [])]
+            keep = []
+            for c in cands:
+                if f"{c['route']}-{i}-{c['k']}" in deleted:
+                    continue
+                w = poses[i][:3, :3] @ np.asarray(c['box'][:3]) + poses[i][:3, 3]
+                if (any(bev_overlap(_bev(c['box']), m) >= area['overlap_ratio'] for m in mine)
+                        or any(fam == family(c['label']) and np.linalg.norm(w[:2] - xy) <= cfg['static_radius_m'] for fam, xy in places)):
+                    covered += 1; continue
+                keep.append(c)
+            frames[i] = keep
+        return dict(layer=layers[0], tracks=edited, boxes=kept, deleted=deleted, covered=covered, behind=behind)
+
+    def _fill(self, sid, run: str, objects: list[dict], out: list[list[dict]], poses: np.ndarray, cfg: dict, area: dict, world_frame, job: dict) -> None:
+        """Put each static object's pinned box into the frames where it is seen without one.
+
+        Seen means within the filter's ``max_range_m`` of the sensor (and, with ``front_only``,
+        with a corner ahead of it), with ``static_fill_points`` LiDAR returns
+        inside the box and no other box at its place; filled frames are at most
+        ``static_fill_frames`` frames from one of its detections (0: any distance).
+        """
+        if not objects:
+            return
+        W = np.array([o['pin'][0] for o in objects])
+        local = np.einsum('fji,fpj->fpi', poses[:, :3, :3], W[None] - poses[:, None, :3, 3])
+        near = np.hypot(local[..., 0], local[..., 1]) <= area['max_range_m']
+        seen = [np.array(sorted(o['frames'])) for o in objects]; window = cfg['static_fill_frames']
+        job['done'] = 0
+        for f in range(len(out)):
+            job['done'] = f + 1
+            if job['cancel']:
+                return
+            points = None
+            for k in np.nonzero(near[f])[0]:
+                o = objects[k]
+                if f in o['frames']:
+                    continue
+                if window:
+                    j = int(np.searchsorted(seen[k], f))
+                    if min(abs(f - seen[k][max(j - 1, 0)]), abs(f - seen[k][min(j, len(seen[k]) - 1)])) > window:
+                        continue
+                size = vec(o['size']); box = dict(from_world(poses[f], *o['pin']), size=size); c = xyz(box['center'])
+                if area['front_only'] and not in_front(box):
+                    continue
+                reach = max(0.8, 0.6 * min(size['x'], size['y']))
+                if any(math.hypot(b['center']['x'] - c[0], b['center']['y'] - c[1]) < reach for b in out[f]):
+                    continue
+                if points is None:
+                    points = self.studio._points(sid, f)
+                radius = math.hypot(size['x'], size['y']) / 2 + 0.5
+                inside = int(points_in_box(points[(np.abs(points[:, 0] - c[0]) < radius) & (np.abs(points[:, 1] - c[1]) < radius)], box).sum())
+                if inside < cfg['static_fill_points']:
+                    continue
+                box.update(id=f"{o['track_id']}-fill-{f:06d}", class_name=o['label'], score=0.0, source_model='studio_pipeline', coord_frame='lidar',
+                           track_id=o['track_id'], motion_state='static', world_frame=world_frame, source_stage='static_fill',
+                           tracking=dict(origin='static_fill', pipeline_run=run, fixed_dimensions=True, point_support=dict(points=inside),
+                                         review_status='automatic_unreviewed', motion_source='tracking', pinned=True))
+                box.update(to_world(poses[f], box))
+                out[f].append(box); o['filled'] += 1
 
     # ------------------------------------------------------------ publish
     def start_publish(self, sid) -> dict:

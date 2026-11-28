@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { DockviewReact, type DockviewApi, type DockviewReadyEvent, type IDockviewPanelHeaderProps, type IDockviewPanelProps } from "dockview-react";
 import {
-  AlertTriangle, AppWindow, Box, ChevronDown, ChevronRight, Command, Database, Eye, Keyboard, Languages, LayoutDashboard, Loader2, Moon, PenLine, Sun, Tags, X,
+  AlertTriangle, AppWindow, Box, ChevronRight, Command, Database, Eye, Keyboard, Languages, LayoutDashboard, Loader2, Moon, PenLine, Sun, Tags, X,
 } from "lucide-react";
 import CommandPalette from "./CommandPalette";
 import ErrorBoundary from "./ErrorBoundary";
@@ -53,11 +53,10 @@ export default function App() {
   useEffect(() => { document.documentElement.dataset.theme = s.view.theme; }, [s.view.theme]);
   useEffect(() => { document.documentElement.lang = lang === "zh" ? "zh-CN" : "en"; }, [lang]);
   useEffect(() => { document.title = WINDOW_NAME === "main" ? "Annotation Studio" : `Annotation Studio · ${WINDOW_NAME}`; }, []);
-  // Opening an object brings its detail panel forward, unless that would hide the track list.
+  // Opening an object brings the track list forward: its detail unfolds there.
   useEffect(() => {
-    const detail = api?.getPanel("detail");
-    if (!api || !detail || (!s.selectedTrack && !s.activeCase)) return;
-    if (api.getPanel("tracks")?.group.id !== detail.group.id) detail.api.setActive();
+    if (!api || (!s.selectedTrack && !s.activeCase)) return;
+    api.getPanel("tracks")?.api.setActive();
   }, [api, s.selectedTrack, s.activeCase?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const onUnload = (e: BeforeUnloadEvent) => {
@@ -101,7 +100,8 @@ export default function App() {
     if (!(await openWindow(url, target))) toast(t("win.blocked"), "error");
   };
   const openProblems = s.objects.filter((o) => o.status === "open").length + s.cases.filter((c) => c.status === "pending").length;
-  const rail = useMemo(() => ["tracks", "detail", "history", "automation", "pipeline", "viewport", "bev", "camera", "editor", "radar"], []);
+  // Data views on top; annotation, detection & tracking, automation and editing below the line.
+  const rail = useMemo(() => [["viewport", "bev", "camera", "radar"], ["tracks", "pipeline", "automation", "editor", "history"]], []);
 
   if (s.status === "error") {
     if (s.needsProject) {
@@ -141,12 +141,12 @@ export default function App() {
           </div>
         ) : null}
         <span className="spacer" />
-        <div className="seg mode-toggle" title="Ctrl+E">
-          <button className={s.mode === "view" ? "on" : ""} onClick={() => setMode("view")}><Eye size={13} /> {t("mode.view")}</button>
-          <button className={s.mode === "edit" ? "on edit" : ""} onClick={() => setMode("edit")}><PenLine size={13} /> {t("mode.edit")}</button>
+        <div className="seg mode-toggle">
+          <button className={s.mode === "view" ? "on" : ""} title={`${t("mode.view")} (Ctrl+E)`} onClick={() => setMode("view")}><Eye size={14} /></button>
+          <button className={s.mode === "edit" ? "on edit" : ""} title={`${t("mode.edit")} (Ctrl+E)`} onClick={() => setMode("edit")}><PenLine size={14} /></button>
         </div>
         <div style={{ position: "relative" }}>
-          <button className="btn sm ghost" onClick={() => setLayoutMenu(!layoutMenu)}><LayoutDashboard size={14} /> {t("top.layout")} <ChevronDown size={12} /></button>
+          <button className="btn icon sm ghost" title={t("top.layout")} onClick={() => setLayoutMenu(!layoutMenu)}><LayoutDashboard size={14} /></button>
           {layoutMenu ? (
             <div className="menu" style={{ right: 0, top: 30 }} onMouseLeave={() => setLayoutMenu(false)}>
               {(["review", "edit", "multi", "dual-view", "dual-edit"] as const).map((p) => (
@@ -160,8 +160,9 @@ export default function App() {
           ) : null}
         </div>
         <div style={{ position: "relative" }}>
-          <button className={`btn sm ghost ${s.peers.length ? "peers" : ""}`} onClick={() => setWindowMenu(!windowMenu)} title={t("win.tip")}>
-            <AppWindow size={14} /> {s.peers.length ? t("win.synced", { n: s.peers.length + 1 }) : t("win.title")} <ChevronDown size={12} />
+          <button className={`btn icon sm ghost ${s.peers.length ? "peers" : ""}`} onClick={() => setWindowMenu(!windowMenu)}
+            title={s.peers.length ? `${t("win.title")} · ${t("win.synced", { n: s.peers.length + 1 })}` : t("win.title")}>
+            <AppWindow size={14} />
           </button>
           {windowMenu ? (
             <div className="menu" style={{ right: 0, top: 30 }} onMouseLeave={() => setWindowMenu(false)}>
@@ -177,26 +178,26 @@ export default function App() {
           ) : null}
         </div>
         <button className="btn icon sm ghost" onClick={() => setView({ theme: s.view.theme === "dark" ? "light" : "dark" })} title={t("top.theme")}>{s.view.theme === "dark" ? <Sun size={14} /> : <Moon size={14} />}</button>
-        <button className="btn sm ghost lang-toggle" onClick={() => setView({ lang: lang === "zh" ? "en" : "zh" })} title={`${t("top.language")} (Ctrl+L)`}>
-          <Languages size={14} /> <span className={lang === "zh" ? "on" : ""}>中</span><span className="faint">/</span><span className={lang === "en" ? "on" : ""}>EN</span>
-        </button>
-        <button className="btn sm ghost" onClick={() => setPalette(true)} title={t("top.palette")}><Command size={13} /> <span className="kbd">Ctrl K</span></button>
+        <button className="btn icon sm ghost" onClick={() => setView({ lang: lang === "zh" ? "en" : "zh" })} title={`${t("top.language")} (Ctrl+L)`}><Languages size={14} /></button>
+        <button className="btn icon sm ghost" onClick={() => setPalette(true)} title={t("top.palette")}><Command size={14} /></button>
         <button className="btn icon sm ghost" onClick={() => setHelp(true)} title={t("top.shortcuts")}><Keyboard size={14} /></button>
       </header>
 
       <nav className="rail">
-        {rail.map((id, i) => {
-          const def = PANELS[id];
-          return (
-            <div key={id} style={{ display: "contents" }}>
-              {i === 4 ? <div className="sep" /> : null}
-              <button className={`rail-btn ${openIds.includes(id) ? "active" : ""}`} title={t(def.title)} onClick={() => openPanel(api, id)}>
-                <def.icon size={16} />
-                {id === "tracks" && openProblems ? <span className="badge">{openProblems > 99 ? "99+" : openProblems}</span> : null}
-              </button>
-            </div>
-          );
-        })}
+        {rail.map((group, g) => (
+          <div key={g} style={{ display: "contents" }}>
+            {g ? <div className="sep" /> : null}
+            {group.map((id) => {
+              const def = PANELS[id];
+              return (
+                <button key={id} className={`rail-btn ${openIds.includes(id) ? "active" : ""}`} title={t(def.title)} onClick={() => openPanel(api, id)}>
+                  <def.icon size={16} />
+                  {id === "tracks" && openProblems ? <span className="badge">{openProblems > 99 ? "99+" : openProblems}</span> : null}
+                </button>
+              );
+            })}
+          </div>
+        ))}
       </nav>
 
       <main className="workspace">

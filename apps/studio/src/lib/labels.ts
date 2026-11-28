@@ -122,7 +122,7 @@ const STAGES: Record<string, Pair> = {
 export const stageName = (code: string, lang: Lang) => pick(STAGES[code], lang, code);
 export const STAGE_COLORS: Record<string, string> = {
   measurement: "#4ea8ff", detected: "#4ea8ff", gap_fill: "#7dd3fc", backfill: "#64748b", forward_fill: "#94a3b8", predicted: "#94a3b8",
-  interpolated: "#7dd3fc", manual: "#b98cff", manual_interpolated: "#c4b5fd",
+  interpolated: "#7dd3fc", manual: "#b98cff", manual_interpolated: "#c4b5fd", static_fill: "#2dd4bf", manual_static_fill: "#b98cff",
 };
 
 const CONFIDENCE: Record<string, Pair> = { high: ["高", "high"], medium: ["中", "medium"], low: ["低", "low"] };

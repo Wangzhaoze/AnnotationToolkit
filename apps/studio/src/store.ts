@@ -1128,13 +1128,17 @@ export async function saveTrack() {
   return r;
 }
 
-/** Done / Ignore: close the open object's problems (unsaved changes are saved first). */
-export async function decideObject(decision: "resolved" | "ignored") {
+/**
+ * Done / Ignore: close an object's problems (unsaved changes are saved first). The open
+ * object by default; a track ID or a camera-seen object without a box from the track list.
+ */
+export async function decideObject(decision: "resolved" | "ignored", target?: string | Case) {
   const s = get();
-  const tid = s.selectedTrack;
+  const tid = typeof target === "string" ? target : target ? null : s.selectedTrack;
   if (!canEdit()) return null;
   if (tid && hasPending(s, tid) && !(await saveDrafts({ track: tid, quiet: true }))) return null;
-  const { object, missing } = objectOf(get(), tid);
+  const { object, missing } = target && typeof target !== "string"
+    ? { object: null, missing: get().cases.find((c) => c.id === target.id) ?? target } : objectOf(get(), tid);
   const issueIds = object ? object.pending_ids : missing?.pending_ids ?? [];
   const caseIds = object ? object.case_ids : [];
   if (!issueIds.length && !caseIds.length) return null;
@@ -1145,10 +1149,21 @@ export async function decideObject(decision: "resolved" | "ignored") {
     set({
       doneReady: null,
       objects: st.objects.map((o) => (o === object ? { ...o, status: "resolved", open: {}, pending_ids: [], case_ids: [], resolved: o.resolved + 1 } : o)),
-      ...(missing ? { activeCase: { ...missing, status: "done", pending: 0 }, cases: st.cases.map((c) => (c.id === missing.id ? { ...c, status: "done", pending: 0 } : c)) } : {}),
+      ...(missing ? {
+        ...(st.activeCase?.id === missing.id ? { activeCase: { ...missing, status: "done" as const, pending: 0 } } : {}),
+        cases: st.cases.map((c) => (c.id === missing.id ? { ...c, status: "done" as const, pending: 0 } : c)),
+      } : {}),
     });
     toast(tr(decision === "ignored" ? "toast.ignored" : "toast.caseResolved", { id }), "ok", { label: tr("toast.undoBtn"), run: () => void undoAction(r.action_id) });
   }
+  return r;
+}
+
+/** Delete a whole track (every frame) and close its problems; the track list asks first. */
+export async function deleteTrack(tid: string) {
+  if (!canEdit()) return null;
+  const r = await apply(withLabel("label.deleteTrack", { id: tid }, { kind: "delete_track", track_ops: [{ op: "delete", track_id: tid }], resolve_tracks: [tid] }));
+  if (r && get().selectedTrack === tid) select(null);
   return r;
 }
 
