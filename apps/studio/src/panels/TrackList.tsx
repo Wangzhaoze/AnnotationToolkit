@@ -110,10 +110,15 @@ export default function TrackList() {
     return all;
   }, [s.objects, s.cases, s.selectedTrack, s.activeCase?.id, query, status, motion, classes, types, sort]);
 
+  // A hidden tab loses its scroll position; it comes back where the list was.
+  const scrolled = useRef(0);
   useEffect(() => {
     const el = body.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => setHeight(el.clientHeight));
+    const ro = new ResizeObserver(() => {
+      setHeight(el.clientHeight);
+      if (el.clientHeight && Math.abs(el.scrollTop - scrolled.current) > 1) el.scrollTop = scrolled.current;
+    });
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
@@ -125,11 +130,20 @@ export default function TrackList() {
   const add = ex >= 0 ? extra : 0;
   const topOf = (i: number) => i * ROW + (ex >= 0 && i > ex ? add : 0);
   const indexAt = (y: number) => (ex < 0 || y < (ex + 1) * ROW ? Math.floor(y / ROW) : y < (ex + 1) * ROW + add ? ex : Math.floor((y - add) / ROW));
-  // Scroll an object opened elsewhere (3D view, palette, next problem) near the top so its detail shows.
+  // An object selected anywhere (a box in a view, the palette, next problem) scrolls near the top
+  // of the list so its row and detail show; after the next paint, once a hidden tab is back.
   useEffect(() => {
-    const el = body.current;
-    if (!el || at < 0) return;
-    if (at * ROW < el.scrollTop || at * ROW > el.scrollTop + el.clientHeight * 0.4) el.scrollTop = Math.max(0, at * ROW - 8);
+    setFolded(null);
+    if (at < 0) return;
+    const raf = requestAnimationFrame(() => {
+      const el = body.current;
+      if (!el || !el.clientHeight) return;
+      if (at * ROW < el.scrollTop || at * ROW > el.scrollTop + el.clientHeight * 0.4) {
+        el.scrollTop = scrolled.current = Math.max(0, at * ROW - 8);
+        setScroll(el.scrollTop);
+      }
+    });
+    return () => cancelAnimationFrame(raf);
   }, [openKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const start = Math.max(0, indexAt(scroll) - 5);
@@ -206,7 +220,13 @@ export default function TrackList() {
           ) : null}
         </div>
       </div>
-      <div className="panel-body" ref={body} onScroll={(e) => setScroll((e.target as HTMLDivElement).scrollTop)}>
+      <div className="panel-body" ref={body} onScroll={(e) => {
+        const el = e.target as HTMLDivElement;
+        // Scroll events while the tab is hidden (scrollTop reset to 0) are not the user's.
+        if (!el.clientHeight) return;
+        scrolled.current = el.scrollTop;
+        setScroll(el.scrollTop);
+      }}>
         <div style={{ height: rows.length * ROW + add, position: "relative" }}>
           {shown.map((i) => {
             const r = rows[i];

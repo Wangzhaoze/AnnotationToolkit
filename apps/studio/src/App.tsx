@@ -53,10 +53,12 @@ export default function App() {
   useEffect(() => { document.documentElement.dataset.theme = s.view.theme; }, [s.view.theme]);
   useEffect(() => { document.documentElement.lang = lang === "zh" ? "zh-CN" : "en"; }, [lang]);
   useEffect(() => { document.title = WINDOW_NAME === "main" ? "Annotation Studio" : `Annotation Studio · ${WINDOW_NAME}`; }, []);
-  // Opening an object brings the track list forward: its detail unfolds there.
+  // Opening an object brings a hidden track list forward: its detail unfolds there. (Re-activating
+  // a shown tab re-renders it and resets its scroll, so a visible list is left alone.)
   useEffect(() => {
-    if (!api || (!s.selectedTrack && !s.activeCase)) return;
-    api.getPanel("tracks")?.api.setActive();
+    const tracks = api?.getPanel("tracks");
+    if (!tracks || (!s.selectedTrack && !s.activeCase)) return;
+    if (!tracks.api.isVisible) tracks.api.setActive();
   }, [api, s.selectedTrack, s.activeCase?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const onUnload = (e: BeforeUnloadEvent) => {
