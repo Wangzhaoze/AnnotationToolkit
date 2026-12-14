@@ -12,5 +12,10 @@ Model weights are not here: they are assets (`assets/manifest.json`, `python too
 | `WildDet3D/third_party/sam3/` | [sam3_for_wilddet3d](https://github.com/weikaih04/sam3_for_wilddet3d) (Meta SAM 3) | SAM License | none; also used by `yolo/sam3_text.py` |
 | `WildDet3D/third_party/lingbot_depth/` | [lingbot-depth](https://github.com/Robbyant/lingbot-depth) | see its LICENSE | none |
 
+`WildDet3D/wilddet3d/data/` and `WildDet3D/third_party/sam3/sam3/train/data/` are source packages, not data. An
+unanchored `data/` rule in `WildDet3D/.gitignore` had kept them out of git (WildDet3D and SAM3 could not import); they were
+restored on 2026-12-14 from allenai/WildDet3D@1b8aa52b6ff3 and weikaih04/sam3_for_wilddet3d@159490bb1310 and the rule is
+now `/data/`.
+
 The worker finds them through `PYTHONPATH` (`…/workers/base/vendor`) and the environment variables
 `OPENPCDET_SOURCE_ROOT` and `WILDDET3D_SOURCE_ROOT` set in `services/workers/base/Dockerfile`.

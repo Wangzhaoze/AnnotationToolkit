@@ -48,7 +48,8 @@ class Box3D(BaseModel):
     world_velocity: Vector3 | None = None
     world_rotation_xyzw: list[float] | None = None
     tracking: dict[str, Any] | None = None
-    source_stage: Literal["manual", "detected", "interpolated", "predicted"] | None = None
+    # static_fill: boxes the Studio pipeline / static-span edit adds for parked objects (studio_pipeline.py)
+    source_stage: Literal["manual", "detected", "interpolated", "predicted", "static_fill"] | None = None
 
     @model_validator(mode="before")
     @classmethod

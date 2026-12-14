@@ -26,11 +26,15 @@ WORKDIR /workspace/services/workers/base/vendor/openpcdet
 
 RUN mkdir -p /tmp/runtime-root /workspace/services/workers/base/ckpts
 
+# Compile OpenPCDet's CUDA ops in place (pcdet/ops/**/*.so are build outputs, never committed).
+# Only vendor/openpcdet is copied first, so edits to the rest of the worker, WildDet3D or the
+# dataset plugins reuse this cached (slow) compile step.
+COPY services/workers/base/vendor/openpcdet /workspace/services/workers/base/vendor/openpcdet
+RUN /opt/venv/bin/python setup.py develop
+
+# The rest of the source; COPY adds files and keeps the compiled .so / egg-info from the step above.
 COPY services/workers/base /workspace/services/workers/base
 COPY services/datasets /workspace/services/datasets
-
-# Compile OpenPCDet's CUDA ops in place (pcdet/ops/**/*.so are build outputs, never committed)
-RUN /opt/venv/bin/python setup.py develop
 
 EXPOSE 8010
 
