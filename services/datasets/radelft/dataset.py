@@ -21,6 +21,7 @@ from numpy.lib.recfunctions import structured_to_unstructured
 from app.adapters.base import DatasetAdapter, DatasetMetadata, FrameSample, sensor_match_get
 from app.adapters.radelft_alignment import RaDelftAlignment, timestamp_ns
 from app.models import DatasetConfig, DatasetSceneOption
+from app.services.odometry_csv import latest_odometry, read_odometry
 from app.services.ramap_cache import RAMAP_DIR_NAME, convert_cube_to_ramap, is_ready_ramap, ramap_cache_manager, ramap_path_for_cube
 from app.utils import nearest_match, timestamp_from_path
 
@@ -250,7 +251,8 @@ class RaDelftAdapter(DatasetAdapter):
             radar_cube_root = self.dataset_root / "radarcubes"
         self.radar_files = sorted(radar_cube_root.glob("Pow_Frame_*.mat"), key=_radar_cube_frame_number)
         self.radar_semantic_files = sorted((self.dataset_root / "radar_gt").glob("*.npy"))
-        self.cache_root = Path(os.getenv('RADELFT_CACHE_ROOT', '/workspace/storage/cache/radelft')) / self.dataset_root.name
+        # Rebuildable per-scene cache of the project: cache/<scene>/{points,radar_maps}
+        self.cache_root = Path(os.getenv('RADELFT_CACHE_ROOT', '/annotation-v1/cache')) / self.dataset_root.name
         self.ramap_root = self.cache_root / RAMAP_DIR_NAME
         self._ramap_status_cache = None
         self._ramap_status_checked_at = 0.0
@@ -532,21 +534,22 @@ class RaDelftAdapter(DatasetAdapter):
         return self._ego_pose(summary["timestamp"])
 
     def _load_tracking_odometry(self):
+        """Full-SE3 LiDAR poses from the newest ``scenes/<scene>/odometry/odometry_<time>.csv`` of the project."""
         if self._tracking_poses is not None:
             return
-        root = Path(os.getenv('RADELFT_TRACKING_POSE_ROOT', '/annotation-v1/odometry'))
-        path = root / self.dataset_root.name / 'lidar_tracking_v1/poses.npz'
-        if not path.is_file():
-            raise ValueError(f'Full-SE3 LiDAR tracking odometry is required: {path}')
-        with np.load(path, allow_pickle=False) as data:
-            poses = data['T_map_from_lidar'].copy()
-            if self.alignment is None or str(data['calibration_sha256']) != self.alignment.sha256:
-                raise ValueError('Tracking poses do not match the accepted calibration')
-            if not np.array_equal(data['timestamps_ns'], self.alignment.timestamps) or poses.shape != (len(self), 4, 4) or not np.isfinite(poses).all():
-                raise ValueError('Tracking poses do not match scene frames')
-            self._tracking_poses = poses
-            self._tracking_pose_review = data['review_required'].copy()
-            self._tracking_world_frame = str(data['world_frame'])
+        directory = Path(os.getenv('RADELFT_ODOMETRY_ROOT', '/annotation-v1/scenes')) / self.dataset_root.name / 'odometry'
+        path = latest_odometry(directory) if directory.is_dir() else None
+        if path is None:
+            raise ValueError(f'Full-SE3 LiDAR tracking odometry is required: {directory}/odometry_<time>.csv')
+        data = read_odometry(path)
+        poses = data['poses']
+        if self.alignment is None or str(data.get('calibration_sha256')) != self.alignment.sha256:
+            raise ValueError('Tracking poses do not match the accepted calibration')
+        if not np.array_equal(data['timestamps_ns'], np.asarray(self.alignment.timestamps, dtype=np.int64)) or poses.shape != (len(self), 4, 4) or not np.isfinite(poses).all():
+            raise ValueError('Tracking poses do not match scene frames')
+        self._tracking_poses = poses
+        self._tracking_pose_review = data['review_required']
+        self._tracking_world_frame = str(data['world_frame'])
 
     def get_tracking_pose(self, index: int) -> list[list[float]]:
         self._load_tracking_odometry()

@@ -6,9 +6,13 @@ x-build-proxy-args: &build_proxy_args
   NO_PROXY: ${NO_PROXY:-}
   no_proxy: ${no_proxy:-}
 
+# The annotation project folder (RADELFT_ANNOTATION_ROOT, default D:/Datasets/RaDelft/annotation_v1) holds
+# everything: scenes/ (annotation versions, odometry, history), cache/, checkpoints/ and runtime/.
+# It is mounted at /annotation-v1; open that path as the project in the Studio.
 services:
   # Annotation Studio runs on two ports by default, one per monitor: :3400 shows the
   # scene (3D / BEV / camera), :3401 the editing panels. Both stay in sync through the API.
+  # Both ports listen on every interface; nginx fills $host with the address the browser used (localhost or LAN IP).
   studio:
     build:
       context: .
@@ -17,7 +21,7 @@ services:
     environment:
       STUDIO_NAME: view
       STUDIO_PRESET: dual-view
-      STUDIO_PEERS: http://localhost:3400/=dual-view,http://localhost:3401/=dual-edit
+      STUDIO_PEERS: http://$$host:3400/=dual-view,http://$$host:3401/=dual-edit
     ports:
       - "3400:80"
     restart: unless-stopped
@@ -32,7 +36,7 @@ services:
     environment:
       STUDIO_NAME: edit
       STUDIO_PRESET: dual-edit
-      STUDIO_PEERS: http://localhost:3400/=dual-view,http://localhost:3401/=dual-edit
+      STUDIO_PEERS: http://$$host:3400/=dual-view,http://$$host:3401/=dual-edit
     ports:
       - "3401:80"
     restart: unless-stopped
@@ -67,7 +71,8 @@ services:
       DATASET_PLUGIN_ROOT: /workspace/services/datasets
       RADELFT_RAMAP_PREPROCESS_WORKERS: 6
       RADELFT_RAMAP_PREPROCESS_ON_LOAD: '0'
-      RADELFT_CACHE_ROOT: /annotation-v1/cache/radelft
+      RADELFT_CACHE_ROOT: /annotation-v1/cache
+      RADELFT_ODOMETRY_ROOT: /annotation-v1/scenes
       RORAD_DATASET_ROOT: /workspace-data/rorad
       WORKER_URL: http://worker-base:8010
       HOST_FILESYSTEM_ROOT: /hostfs
@@ -79,7 +84,7 @@ services:
     depends_on:
       - worker-base
     volumes:
-      - ${TOOLBOX_STATE_ROOT:-./storage}:/workspace/storage
+      - ${TOOLBOX_STATE_ROOT:-${RADELFT_ANNOTATION_ROOT:-D:/Datasets/RaDelft/annotation_v1}/runtime}:/workspace/storage
       - ${RADELFT_ANNOTATION_ROOT:-D:/Datasets/RaDelft/annotation_v1}:/annotation-v1
       - ${RADELFT_ANNOTATION_ROOT:-D:/Datasets/RaDelft/annotation_v1}/calibration:/workspace/services/datasets/radelft/calibration:ro
       - C:/:/hostfs/c
@@ -116,9 +121,8 @@ services:
     ports:
       - "8010:8010"
     volumes:
-      - ${WORKER_CKPT_ROOT:-./services/workers/base/ckpts}:/workspace/services/workers/base/ckpts:ro
-      - ${TOOLBOX_STATE_ROOT:-./storage}/cache/radelft:/workspace/storage/cache/radelft:ro
-      - ${RADELFT_ANNOTATION_ROOT:-D:/Datasets/RaDelft/annotation_v1}/cache/radelft:/annotation-v1/cache/radelft:ro
+      - ${WORKER_CKPT_ROOT:-${RADELFT_ANNOTATION_ROOT:-D:/Datasets/RaDelft/annotation_v1}/checkpoints}:/workspace/services/workers/base/ckpts:ro
+      - ${RADELFT_ANNOTATION_ROOT:-D:/Datasets/RaDelft/annotation_v1}/cache:/annotation-v1/cache:ro
       - ${RADELFT_ANNOTATION_ROOT:-D:/Datasets/RaDelft/annotation_v1}/calibration:/workspace/services/datasets/radelft/calibration:ro
       - ${RADELFT_DATASET_ROOT:-D:/Datasets/RaDelft}:/workspace-data/radelft:ro
       - ${RORAD_DATASET_ROOT:-D:/Datasets/RoRad}:/workspace-data/rorad:ro

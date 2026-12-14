@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import os
+import tempfile
 from pathlib import Path
 
 from app.services.annotation_store import AnnotationStore
@@ -18,7 +19,8 @@ from app.services.project_manager import ProjectManager
 
 dataset_registry = DatasetRegistry()
 app_state_root = Path(os.getenv("APP_STATE_ROOT", "/workspace/storage/app_state"))
-annotation_root = Path(os.getenv("ANNOTATION_ROOT", str(app_state_root.parent / "annotations")))
+# Used while no project is open (nothing can be annotated then), so it stays out of the project folder.
+annotation_root = Path(os.getenv("ANNOTATION_ROOT", str(Path(tempfile.gettempdir()) / "radar-toolkit-no-project")))
 jobs_root = Path(os.getenv("JOBS_ROOT", str(app_state_root / "jobs")))
 
 annotation_store = AnnotationStore(root=str(annotation_root))

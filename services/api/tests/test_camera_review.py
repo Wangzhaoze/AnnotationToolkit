@@ -48,13 +48,13 @@ class GeometryReviewTest(unittest.TestCase):
 
 class ReviewActionsTest(unittest.TestCase):
     def setUp(self):
-        self.tmp=tempfile.TemporaryDirectory();self.root=Path(self.tmp.name);self.store=AnnotationStore(str(self.root/'annotations'));self.sid='seq';self.base=self.root/'annotations/seq/tracking_runs/base';self.base.joinpath('frames').mkdir(parents=True)
+        self.tmp=tempfile.TemporaryDirectory();self.root=Path(self.tmp.name);self.store=AnnotationStore(str(self.root));self.sid='seq';self.base=self.root/'scenes/seq/versions/base';self.base.joinpath('frames').mkdir(parents=True)
         self.poses=np.repeat(np.eye(4)[None],2,axis=0);self.poses[1,:3,:3]=Rotation.from_euler('xyz',[.1,.05,.2]).as_matrix();self.poses[1,:3,3]=[1,2,3];np.savez(self.root/'poses.npz',T_map_from_lidar=self.poses)
         self.rows=[]
         for i in range(2):
             b=box(i);payload=dict(frame_index=i,annotations=[b],annotations_2d=[]);(self.base/'frames'/f'{i:06d}.json').write_text(json.dumps(payload));self.rows.append(dict(id=f'issue{i}',frame_index=i,annotation_id=b['id'],track_id='T1',class_name='car',category='problem',issue_types=['class_mismatch'],annotation_hash=fingerprint(b),annotation=b,metrics={'good_view':True},reasons=[]))
-        (self.root/'annotations/seq/active_layer.json').write_text(json.dumps({'run_id':'base'}));(self.base/'run.json').write_text(json.dumps({'status':'complete'}))
-        self.run=self.root/'camera_review_runs/seq/review';self.run.joinpath('analysis/a').mkdir(parents=True)
+        (self.base/'version.json').write_text(json.dumps({'id':'base','kind':'tracking','status':'complete','parent':None}));self.store.scene(self.sid).update_scene(active_version='base')
+        self.run=self.root/'scenes/seq/camera_review/review';self.run.joinpath('analysis/a').mkdir(parents=True)
         cfg=dict(run_id='review',input_tracking_run='base',poses='poses.npz',prompts=['car','person','bicycle','bus','van','motorcycle','truck'])
         (self.run/'config.json').write_text(json.dumps({'config':cfg}));(self.run/'active_analysis.json').write_text(json.dumps({'path':'analysis/a/review.sqlite','status':'complete'}))
         db=sqlite3.connect(self.run/'analysis/a/review.sqlite');db.executescript('CREATE TABLE issues(id TEXT PRIMARY KEY,frame_index INTEGER,track_id TEXT,class_name TEXT,category TEXT,issue_type TEXT,payload TEXT);CREATE TABLE tracks(track_id TEXT PRIMARY KEY,category TEXT,good_views INTEGER,payload TEXT);')
@@ -67,11 +67,12 @@ class ReviewActionsTest(unittest.TestCase):
         with self.assertRaises(ValueError):self.service.action(self.sid,'issue0',dict(action='delete_box'))
         self.assertEqual(self.store._active_layer(self.sid),'base');self.assert_originals()
     def test_native_3d_editor_is_prepared_in_a_separate_child_layer(self):
-        result=self.service.prepare_manual_edit(self.sid);self.assertEqual(result['layer_id'],'base_camera_review')
+        result=self.service.prepare_manual_edit(self.sid);self.assertTrue(result['layer_id'].endswith('_camera-review'))
+        self.assertEqual(self.service.prepare_manual_edit(self.sid)['layer_id'],result['layer_id']);self.assertEqual(self.store.scene(self.sid).read_version(result['layer_id'])['parent'],'base')
         self.assertEqual(len(self.store.get_annotations(self.sid,0)),1);self.assert_originals()
     def test_delete_box_and_undo_use_an_isolated_edit_layer(self):
         r=self.service.action(self.sid,'issue0',dict(action='delete_box',confirmed=True));self.assertEqual(self.store.get_annotations(self.sid,0),[])
-        self.assertEqual(self.store._active_layer(self.sid),'base_camera_review');self.assert_originals()
+        self.assertTrue(self.store._active_layer(self.sid).endswith('_camera-review'));self.assert_originals()
         self.service.undo(self.sid,r['action_id'],True);self.assertEqual(self.store.get_annotations(self.sid,0)[0].id,'b0');self.assert_originals()
     def test_whole_track_delete_and_undo(self):
         r=self.service.action(self.sid,'issue0',dict(action='delete_track',scope='track',confirmed=True));self.assertEqual(r['changed_frames'],2)

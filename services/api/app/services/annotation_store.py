@@ -11,16 +11,23 @@ from __future__ import annotations
 import json
 import base64
 import os
-from uuid import uuid4
 from collections import OrderedDict
 from datetime import datetime, timezone
 from pathlib import Path
 
 from app.models import Box2DAnnotation, Box3D, CreateAnnotationRequest, SequenceSummary, UpdateAnnotationRequest
+from app.services.project_layout import ProjectLayout, SceneLayout, check_name, now_iso, read_json, write_json
 from app.utils import ensure_parent
 
 
 class AnnotationStore:
+    """Per-frame annotations of the open project, organised in versions (see ``project_layout``).
+
+    ``root`` is the project folder. Each scene keeps ``scenes/<scene>/scene.json`` with the
+    active version; a version shows its own frames and, for frames it does not contain, those of
+    its ``parent`` (recursively). Writes go to the active version.
+    """
+
     def __init__(self, root: str) -> None:
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
@@ -29,6 +36,7 @@ class AnnotationStore:
         self._detection_completed_frames: dict[str, set[int]] = {}
         self._max_cached_frames = 12
         self._active_layers = {}
+        self._scenes: dict[str, SceneLayout] = {}
         self.listeners = []
 
     def notify_write(self, sequence_id: str | None, frame_index: int | None = None) -> None:
@@ -43,102 +51,161 @@ class AnnotationStore:
         self._known_frames.clear()
         self._detection_completed_frames.clear()
         self._active_layers.clear()
+        self._scenes.clear()
         self.notify_write(None)
 
+    @property
+    def project_root(self) -> Path:
+        return self.root
+
+    @property
+    def layout(self) -> ProjectLayout:
+        return ProjectLayout(self.root)
+
+    # ------------------------------------------------------------- scenes
+    def scene(self, sequence_id: str) -> SceneLayout:
+        """The scene folder of a sequence: registered by ``initialize_sequence``, else found by its scene.json."""
+        scene = self._scenes.get(sequence_id)
+        if scene is None:
+            check_name(sequence_id, 'sequence id')
+            scenes = self.root / 'scenes'
+            for path in sorted(scenes.glob('*/scene.json')) if scenes.is_dir() else []:
+                if (read_json(path, {}) or {}).get('sequence_id') == sequence_id:
+                    scene = SceneLayout(self.root, path.parent.name); break
+            else:
+                scene = SceneLayout(self.root, sequence_id)
+            self._scenes[sequence_id] = scene
+        return scene
+
+    def _register_scene(self, summary: SequenceSummary) -> SceneLayout:
+        name = check_name(summary.name or summary.id, 'scene')
+        scene = SceneLayout(self.root, name)
+        owner = scene.read_scene().get('sequence_id')
+        if owner and owner != summary.id:
+            # Same scene name, other sequence (other dataset or calibration): keep the data apart.
+            scene = SceneLayout(self.root, f'{name}__{summary.id[:8]}')
+        self._scenes[summary.id] = scene
+        return scene
+
     def _sequence_root(self, sequence_id: str) -> Path:
-        return self.root / sequence_id
+        return self.scene(sequence_id).root
 
-    def _manifest_path(self, sequence_id: str) -> Path:
-        return self._sequence_root(sequence_id) / "manifest.json"
-
-    def _frame_path(self, sequence_id: str, frame_index: int) -> Path:
-        layer = self._active_layer(sequence_id)
-        visited = set()
-        while layer and layer not in visited:
-            visited.add(layer)
-            root = self._sequence_root(sequence_id) / 'tracking_runs' / layer
-            candidate = root / 'frames' / f'{frame_index:06d}.json'
-            if candidate.is_file():
-                return candidate
-            manifest = root / 'run.json'
-            layer = json.loads(manifest.read_text()).get('parent_layer') if manifest.is_file() else None
-        return self._sequence_root(sequence_id) / "frames" / f"{frame_index:06d}.json"
+    # ----------------------------------------------------------- versions
+    def active_version(self, sequence_id: str) -> str | None:
+        return self._active_layer(sequence_id)
 
     def _active_layer(self, sequence_id: str):
         if sequence_id not in self._active_layers:
-            pointer = self._sequence_root(sequence_id) / 'active_layer.json'
-            self._active_layers[sequence_id] = json.loads(pointer.read_text()).get('run_id') if pointer.is_file() else None
+            self._active_layers[sequence_id] = self.scene(sequence_id).read_scene().get('active_version')
         return self._active_layers[sequence_id]
 
+    def set_active_version(self, sequence_id: str, version: str, *, previous: str | None = None) -> None:
+        """Point scene.json at ``version`` (and ``previous`` when given) and drop cached frames."""
+        fields = dict(active_version=version)
+        if previous is not None:
+            fields['previous_version'] = previous
+        self.scene(sequence_id).update_scene(**fields)
+        self._active_layers[sequence_id] = version
+        self._cache.pop(sequence_id, None)
+
+    def create_version(self, sequence_id: str, kind: str, *, parent: str | None, status: str = 'staging', **info) -> str:
+        scene = self.scene(sequence_id); vid = scene.new_version_id(kind)
+        scene.frames_dir(vid).mkdir(parents=True, exist_ok=False)
+        scene.write_version(vid, dict(kind=kind, status=status, created=now_iso(), parent=parent, **info))
+        return vid
+
+    def _base_version(self, sequence_id: str) -> str | None:
+        return self.scene(sequence_id).read_scene().get('base_version')
+
+    def _frame_path(self, sequence_id: str, frame_index: int) -> Path:
+        scene = self.scene(sequence_id)
+        chain = scene.chain(self._active_layer(sequence_id))
+        for vid in chain:
+            candidate = scene.frame_file(vid, frame_index)
+            if candidate.is_file():
+                return candidate
+        return scene.frame_file(chain[0], frame_index) if chain else scene.root / 'frames' / f'{frame_index:06d}.json'
+
     def _write_frame_path(self, sequence_id: str, frame_index: int) -> Path:
-        layer = self._active_layer(sequence_id)
-        if layer:
-            return self._sequence_root(sequence_id) / 'tracking_runs' / layer / 'frames' / f'{frame_index:06d}.json'
-        return self._sequence_root(sequence_id) / 'frames' / f'{frame_index:06d}.json'
+        active = self._active_layer(sequence_id) or self._ensure_base_version(sequence_id)
+        return self.scene(sequence_id).frame_file(active, frame_index)
+
+    def _ensure_base_version(self, sequence_id: str) -> str:
+        """The scene's first version (``<time>_base``), made active when the scene has none."""
+        scene = self.scene(sequence_id); base = self._base_version(sequence_id)
+        if not base or not scene.has_version(base):
+            base = self.create_version(sequence_id, 'base', parent=None, status='complete', method='manual_and_detection')
+            scene.update_scene(base_version=base)
+        if not self._active_layer(sequence_id):
+            self.set_active_version(sequence_id, base)
+        return base
 
     def get_detection_source_annotations(self, sequence_id: str, frame_index: int) -> list[Box3D]:
-        pointer=self._sequence_root(sequence_id)/'detection_source.json'
-        if pointer.is_file():
-            source=json.loads(pointer.read_text(encoding='utf-8'))
-            project=self.root.parent.resolve();directory=(project/source['path']).resolve()
-            if not directory.is_relative_to(project):raise ValueError('Detection source must stay inside project')
-            path=directory/f'{frame_index:06d}.json'
+        source = self.scene(sequence_id).read_scene().get('detection_source')
+        if source:
+            project = self.root.resolve(); directory = (project / source['path']).resolve()
+            if not directory.is_relative_to(project):
+                raise ValueError('Detection source must stay inside project')
+            path = directory / f'{frame_index:06d}.json'
             return [Box3D.model_validate(a) for a in json.loads(path.read_text(encoding='utf-8'))['annotations']] if path.is_file() else []
-        return self.get_legacy_detection_annotations(sequence_id,frame_index)
+        return self.get_legacy_detection_annotations(sequence_id, frame_index)
 
     def get_legacy_detection_annotations(self, sequence_id: str, frame_index: int) -> list[Box3D]:
-        path = self._sequence_root(sequence_id) / 'frames' / f'{frame_index:06d}.json'
-        return [Box3D.model_validate(a) for a in json.loads(path.read_text())['annotations']] if path.is_file() else []
+        """Boxes of the scene's base version (its first annotations)."""
+        base = self._base_version(sequence_id)
+        path = self.scene(sequence_id).frame_file(base, frame_index) if base else None
+        return [Box3D.model_validate(a) for a in json.loads(path.read_text(encoding='utf-8'))['annotations']] if path and path.is_file() else []
 
     def get_previous_tracking_annotations(self, sequence_id: str, frame_index: int) -> list[Box3D]:
-        pointer=self._sequence_root(sequence_id)/'previous_active_layer.json'
-        if not pointer.is_file():return []
-        run=json.loads(pointer.read_text())['run_id']
-        if Path(run).name!=run:raise ValueError('Invalid previous layer id')
-        path=self._sequence_root(sequence_id)/'tracking_runs'/run/'frames'/f'{frame_index:06d}.json'
-        return [Box3D.model_validate(a) for a in json.loads(path.read_text(encoding='utf-8'))['annotations']] if path.is_file() else []
+        scene = self.scene(sequence_id); previous = scene.read_scene().get('previous_version')
+        for vid in scene.chain(previous):
+            path = scene.frame_file(vid, frame_index)
+            if path.is_file():
+                return [Box3D.model_validate(a) for a in json.loads(path.read_text(encoding='utf-8'))['annotations']]
+        return []
 
-    def begin_tracking_run(self, sequence_id: str, run_id: str, config: dict) -> None:
-        root = self._sequence_root(sequence_id) / 'tracking_runs' / run_id
-        if (root/'run.json').is_file():
-            previous=json.loads((root/'run.json').read_text())
-            if previous.get('status')!='staging' or previous.get('config')!=config:
-                raise ValueError('Refusing to overwrite a completed or different tracking run')
-            return
-        (root / 'frames').mkdir(parents=True, exist_ok=False)
-        (root / 'run.json').write_text(json.dumps(dict(run_id=run_id, status='staging', parent_layer=self._active_layer(sequence_id), config=config),indent=2))
+    def begin_tracking_run(self, sequence_id: str, job_id: str, config: dict, kind: str = 'lidar-tracking') -> str:
+        """Staging version for a tracking job; resuming the same job reuses its version. Returns the version id."""
+        scene = self.scene(sequence_id)
+        for vid in scene.list_versions():
+            info = scene.read_version(vid)
+            if info.get('job_id') == job_id:
+                if info.get('status') != 'staging' or info.get('config') != config:
+                    raise ValueError('Refusing to overwrite a completed or different tracking run')
+                return vid
+        return self.create_version(sequence_id, kind, parent=self._active_layer(sequence_id), job_id=job_id, config=config)
 
     def write_tracking_frame(self, sequence_id: str, run_id: str, frame_index: int, annotations: list[Box3D]) -> None:
         original = self._read_frame_payload(sequence_id, frame_index) or {}
         payload = dict(original, sequence_id=sequence_id, frame_index=frame_index,
                        annotations=[a.model_dump(mode='json') for a in annotations],
                        meta=dict(original.get('meta') or {}, tracking_run_id=run_id, tracking_method='lidar_only'))
-        path = self._sequence_root(sequence_id) / 'tracking_runs' / run_id / 'frames' / f'{frame_index:06d}.json'
-        path.write_text(json.dumps(payload,indent=2,allow_nan=False),encoding='utf-8')
+        path = self.scene(sequence_id).frame_file(run_id, frame_index)
+        path.write_text(json.dumps(payload, indent=2, allow_nan=False), encoding='utf-8')
 
     def activate_tracking_run(self, sequence_id: str, run_id: str, report: dict, expected_frames: int) -> None:
-        root = self._sequence_root(sequence_id) / 'tracking_runs' / run_id
-        if len(list((root/'frames').glob('*.json'))) != expected_frames:
+        scene = self.scene(sequence_id)
+        if len(list(scene.frames_dir(run_id).glob('*.json'))) != expected_frames:
             raise ValueError('Tracking layer incomplete; refusing activation')
-        (root/'report.json').write_text(json.dumps(report,indent=2,allow_nan=False),encoding='utf-8')
-        run=json.loads((root/'run.json').read_text());run['status']='complete';(root/'run.json').write_text(json.dumps(run,indent=2))
-        pointer=self._sequence_root(sequence_id)/'active_layer.json';temporary=pointer.with_name(f'.{uuid4().hex}.tmp')
-        temporary.write_text(json.dumps(dict(run_id=run_id,method='lidar_only',report=f'tracking_runs/{run_id}/report.json')))
-        os.replace(temporary,pointer)
-        self._active_layers[sequence_id]=run_id
-        self._cache.pop(sequence_id,None)
+        write_json(scene.report_file(run_id), report)
+        scene.update_version(run_id, status='complete', activated=now_iso())
+        self.set_active_version(sequence_id, run_id)
         self.notify_write(sequence_id)
 
     def initialize_sequence(self, summary: SequenceSummary) -> None:
+        scene = self._register_scene(summary)
+        self._active_layers.pop(summary.id, None)
         self._cache.setdefault(summary.id, OrderedDict())
         self._known_frames.setdefault(summary.id, set())
-        manifest_path = self._manifest_path(summary.id)
-        self._index_sequence(summary.id)
-        if not manifest_path.exists():
+        if not scene.scene_file.is_file():
             self.save_sequence(summary)
+        if not self._active_layer(summary.id):
+            self._ensure_base_version(summary.id)
+        self._index_sequence(summary.id)
 
     def _index_sequence(self, sequence_id: str) -> None:
-        frame_dir = self._sequence_root(sequence_id) / "frames"
+        base = self._base_version(sequence_id)
+        frame_dir = self.scene(sequence_id).frames_dir(base) if base else self._sequence_root(sequence_id) / "frames"
         known_frames: set[int] = set()
         detection_completed_frames: set[int] = set()
         if frame_dir.exists():
@@ -208,7 +275,7 @@ class AnnotationStore:
 
     def _camera_result_path(self,sequence_id,frame_index,model_id):
         if not model_id or Path(model_id).name!=model_id or model_id in ('.','..'):raise ValueError('Invalid camera model id')
-        return self.root.parent/'camera_runs'/sequence_id/model_id/'frames'/f'{frame_index:06d}.json'
+        return self.scene(sequence_id).camera_inference/model_id/'frames'/f'{frame_index:06d}.json'
 
     def has_camera_inference_result(self,sequence_id,frame_index,model_id,inference_config):
         path=self._camera_result_path(sequence_id,frame_index,model_id)
@@ -220,7 +287,7 @@ class AnnotationStore:
         if payload.get('semantic_label_png_base64'):
             label=path.parent.parent/'labels'/f'{frame_index:06d}.png';ensure_parent(label)
             label.write_bytes(base64.b64decode(payload['semantic_label_png_base64'],validate=True))
-            payload['indexed_label_path']=label.relative_to(self.root.parent).as_posix()
+            payload['indexed_label_path']=label.relative_to(self.root).as_posix()
         temporary=path.with_suffix('.tmp');temporary.write_text(json.dumps(payload,ensure_ascii=False,allow_nan=False),encoding='utf-8');os.replace(temporary,path)
 
     def _has_meta_flag(self, sequence_id: str, frame_index: int, key: str) -> bool:
@@ -328,7 +395,7 @@ class AnnotationStore:
         return str(path)
 
     def get_camera_semantic_path(self, sequence_id: str, frame_index: int, camera_name: str = "rgb") -> Path:
-        return self._sequence_root(sequence_id) / "camera_semantic" / camera_name / f"{frame_index:06d}.png"
+        return self.scene(sequence_id).camera_semantic / check_name(camera_name, 'camera') / f"{frame_index:06d}.png"
 
     def has_camera_semantic(self, sequence_id: str, frame_index: int, camera_name: str = "rgb") -> bool:
         return self.get_camera_semantic_path(sequence_id, frame_index, camera_name).exists()
@@ -427,22 +494,9 @@ class AnnotationStore:
         self.notify_write(sequence_id, frame_index)
 
     def save_sequence(self, summary: SequenceSummary) -> tuple[str, list[str]]:
+        scene = self.scene(summary.id)
         self._index_sequence(summary.id)
         frame_paths = [str(self._frame_path(summary.id, frame_index)) for frame_index in sorted(self._known_frames.setdefault(summary.id, set()))]
-
-        manifest_path = self._manifest_path(summary.id)
-        ensure_parent(manifest_path)
-        manifest_path.write_text(
-            json.dumps(
-                {
-                    "sequence_id": summary.id,
-                    "sequence_name": summary.name,
-                    "class_names": summary.class_names,
-                    "total_frames": summary.total_frames,
-                    "updated_at": datetime.now(tz=timezone.utc).isoformat(),
-                },
-                indent=2,
-            ),
-            encoding="utf-8",
-        )
-        return str(manifest_path), frame_paths
+        scene.update_scene(scene=scene.name, sequence_id=summary.id, sequence_name=summary.name, class_names=summary.class_names,
+                           total_frames=summary.total_frames)
+        return str(scene.scene_file), frame_paths

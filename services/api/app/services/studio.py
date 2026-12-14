@@ -3,13 +3,16 @@
 The studio never changes labels on its own. Suggestions are geometry proposals
 that a reviewer previews and applies; every applied edit is a logged action
 with box-level before/after snapshots, undo/redo and conflict detection. Edits
-go to the same child layer as the camera review, so parent layers stay intact.
+go to a child version (``<time>_edits``, or the camera review's), so parent versions
+stay intact. A few seconds after the last edit the active version gets a fresh
+``tracklist_<time>.csv`` snapshot.
 """
 from __future__ import annotations
 
 import gzip
 import io
 import json
+import logging
 import math
 import sqlite3
 import threading
@@ -25,7 +28,11 @@ from app.services.camera_review import ReviewConflict, save
 from app.services.camera_review_geometry import decode_mask, fingerprint
 from app.services.studio_geometry import (FAMILY, annotation_class, box_from_cluster, fit_to_points, from_world, in_front,
                                           interpolate_world, points_in_box, to_world, wrap, xyz)
+from app.services.project_layout import write_tracklist_snapshot
 from app.services.studio_index import LayerIndex, pin_pose
+from app.services.studio_tracklist import to_csv
+
+log = logging.getLogger(__name__)
 
 EDITABLE_FIELDS = ('class_name', 'center', 'size', 'yaw', 'roll', 'pitch', 'track_id', 'motion_state')
 MOTION_STATES = ('static', 'dynamic', 'uncertain')
@@ -36,6 +43,8 @@ STATIC_RANGE_M = 60.0
 # decisions); Studio's own decisions and frame writes refresh them at once.
 REVIEW_REFRESH_S = 2.0
 STATIC_MIN_POINTS = 3
+# The tracklist CSV snapshot of the active version is rewritten this long after the last edit.
+SNAPSHOT_DELAY_S = 5.0
 CAMERA_WEIGHTS = {'ground_like_false_positive': 80, 'box_mask_misalignment': 75, 'class_mismatch': 70, 'cross_family_semantic_conflict': 65,
                   'missing_3d_candidate': 55, 'oversized_box': 55, 'undersized_box': 50}
 LIDAR_WEIGHTS = {'duplicate': 62, 'class_flicker': 55, 'heading_flip': 50, 'position_jump': 50, 'yaw_jump': 46, 'possible_fragment': 45, 'weak_support': 44,
@@ -72,6 +81,8 @@ class StudioService:
         self.lock = threading.RLock(); self.indexes: dict[str, LayerIndex] = {}; self._lidar_cases: dict[str, tuple[int, list]] = {}
         self._review_cache: dict[str, dict] = {}; self._review_gen = 0; self._review_reading: set[str] = set()
         self._run_cache: dict[str, tuple] = {}; self._static_plans: dict[str, tuple] = {}
+        self.snapshot_delay: float | None = SNAPSHOT_DELAY_S  # None: no automatic CSV snapshots
+        self._snapshot_timers: dict[str, threading.Timer] = {}; self._snapshot_lock = threading.Lock()
         store.listeners.append(self._on_write)
 
     # ------------------------------------------------------------ plumbing
@@ -83,12 +94,69 @@ class StudioService:
             index = self.indexes.get(sid)
             if index is not None:
                 index.invalidate(frame_index)
+        self._schedule_snapshot(sid)
 
     def index(self, sid: str) -> LayerIndex:
         with self.lock:
             if sid not in self.indexes:
                 self.indexes[sid] = LayerIndex(self.store, self.registry.get_summary(sid).total_frames, sid)
+                self._schedule_snapshot(sid, changed=False, backfill=True)
             return self.indexes[sid]
+
+    # ----------------------------------------------------- CSV snapshots
+    def _schedule_snapshot(self, sid, changed: bool = True, backfill: bool = False) -> None:
+        """``snapshot_delay`` seconds after the last call: rewrite the active version's tracklist CSV
+        (``changed``) and write the missing ones of complete versions (``backfill``)."""
+        if self.snapshot_delay is None:
+            return
+        with self._snapshot_lock:
+            old = self._snapshot_timers.pop(sid, None)
+            if old is not None:
+                old.cancel(); changed = changed or old.flags[0]; backfill = backfill or old.flags[1]
+            timer = threading.Timer(self.snapshot_delay, self._snapshot_job, args=(sid, self.store.project_root, changed, backfill))
+            timer.daemon = True; timer.flags = (changed, backfill); self._snapshot_timers[sid] = timer
+            timer.start()
+
+    def _snapshot_job(self, sid, root, changed: bool, backfill: bool) -> None:
+        with self._snapshot_lock:
+            self._snapshot_timers.pop(sid, None)
+        try:
+            if self.store.project_root != root:
+                return  # another project was opened meanwhile
+            if changed:
+                self.write_snapshot(sid)
+            if backfill:
+                self.backfill_snapshots(sid)
+        except Exception:  # a snapshot is a convenience copy; never break editing
+            log.exception('Tracklist snapshot of %s failed', sid)
+
+    def _timestamps(self, sid) -> list[float]:
+        adapter = self.registry.get(sid).adapter
+        return [float(adapter.get_frame_summary(i)['timestamp']) for i in range(self.registry.get_summary(sid).total_frames)]
+
+    def write_snapshot(self, sid, version: str | None = None):
+        """tracklist_<time>.csv in ``version`` (default: the active one) of every box it shows; None when it has no boxes."""
+        active = self.store._active_layer(sid)
+        version = version or active
+        if not version:
+            return None
+        if version == active:
+            frames = self.index(sid).ensure()
+        else:
+            frames = LayerIndex(self.store, self.registry.get_summary(sid).total_frames, sid, top=version).ensure()
+        if not any(frames):
+            return None
+        text = to_csv(self.registry.get_summary(sid).name, frames, self._timestamps(sid))
+        return write_tracklist_snapshot(self.store.scene(sid).version_dir(version), text)
+
+    def backfill_snapshots(self, sid) -> list[str]:
+        """Snapshots for the complete versions that have none yet (e.g. after migrating a project)."""
+        scene = self.store.scene(sid); done = []
+        for version in scene.list_versions():
+            if scene.read_version(version).get('status') == 'complete' and scene.latest_tracklist(version) is None:
+                if self.write_snapshot(sid, version):
+                    done.append(version)
+        return done
 
     def _review(self, sid):
         """(db, paths) for the camera review run, or None when there is none for the active layers."""
@@ -105,7 +173,7 @@ class StudioService:
         return cfg.get('input_tracking_run') in self.index(sid)._layers()
 
     def _history_db(self, sid) -> sqlite3.Connection:
-        path = self.store._sequence_root(sid) / 'studio' / 'history.sqlite'
+        path = self.store.scene(sid).history_db
         path.parent.mkdir(parents=True, exist_ok=True)
         db = sqlite3.connect(path, timeout=30); db.row_factory = sqlite3.Row
         db.executescript('''CREATE TABLE IF NOT EXISTS actions(id TEXT PRIMARY KEY,created TEXT,kind TEXT,label TEXT,status TEXT,frames TEXT,payload TEXT);
@@ -794,7 +862,7 @@ class StudioService:
 
     # ---------------------------------------------------------------- edits
     def _edit_layer(self, sid) -> str:
-        """Child layer that receives edits: the camera-review layer when it applies, else ``<active>_studio``."""
+        """Child version that receives edits: the camera-review version when it applies, else a ``<time>_edits`` version."""
         try:
             data, run, cfg, active = self.review.locate(sid)
         except (FileNotFoundError, ValueError):
@@ -805,11 +873,9 @@ class StudioService:
             except ReviewConflict:
                 pass
         current = self.store._active_layer(sid)
-        if current and current.endswith('_studio'):
+        if current and self.store.scene(sid).read_version(current).get('kind') == 'edits':
             return current
-        layer = f'{current or "base"}_studio'
-        config = dict(method='annotation_studio', parent=current)
-        self.store.begin_tracking_run(sid, layer, config)
+        layer = self.store.create_version(sid, 'edits', parent=current, method='annotation_studio')
         self.store.activate_tracking_run(sid, layer, dict(method='annotation_studio', automatic_changes=False), 0)
         return layer
 
@@ -1039,7 +1105,7 @@ class StudioService:
                 db.execute("UPDATE actions SET status='done' WHERE id=?", (action_id,)); db.commit()
             finally:
                 db.close()
-            save(self.store._sequence_root(sid) / 'studio' / 'actions' / f'{action_id}.json', dict(record, status='done'))
+            save(self.store.scene(sid).actions / f'{action_id}.json', dict(record, status='done'))
             return dict(action_id=action_id, frames=frames, layer=layer, decision=decision, issues=len(issue_ids),
                         boxes=sum(len(r['before']) + len(r['after']) for r in records))
 

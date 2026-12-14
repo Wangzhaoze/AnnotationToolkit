@@ -37,7 +37,10 @@ from app.models import (
 from app.services.annotation_store import AnnotationStore
 from app.services.dataset_registry import DatasetRegistry
 from app.services.job_manager import JobManager
+from app.services.project_layout import LAYOUT_VERSION, ProjectLayout
 from app.utils import ensure_parent
+
+MIGRATE_COMMAND = 'docker compose exec api python -m app.tools.migrate_project_layout {root} --apply'
 
 
 class ProjectManager:
@@ -88,12 +91,11 @@ class ProjectManager:
         if project_file.exists():
             raise ValueError(f"Project already exists at {root}")
 
-        (root / "annotations").mkdir(parents=True, exist_ok=True)
-        (root / "cache" / "jobs").mkdir(parents=True, exist_ok=True)
-        (root / "logs").mkdir(parents=True, exist_ok=True)
+        ProjectLayout(root).ensure()
 
         timestamp = self._now()
         project_payload = {
+            "layout": LAYOUT_VERSION,
             "name": payload.name.strip() or root.name,
             "root_path": str(root),
             "created_at": timestamp,
@@ -108,17 +110,22 @@ class ProjectManager:
     async def open_project(self, payload: ProjectOpenRequest) -> ProjectState:
         root = self._normalize_path(payload.root_path)
         project_payload = self._read_project_payload(root)
-
-        (root / "annotations").mkdir(parents=True, exist_ok=True)
-        (root / "cache" / "jobs").mkdir(parents=True, exist_ok=True)
-        (root / "logs").mkdir(parents=True, exist_ok=True)
+        layout = ProjectLayout(root)
+        legacy = layout.legacy_items()
+        if legacy and project_payload.get("layout") != LAYOUT_VERSION:
+            raise ValueError(
+                f"Project {root} uses the old folder layout ({', '.join(legacy)}). "
+                f"Convert it first: {MIGRATE_COMMAND.format(root=root)}"
+            )
+        layout.ensure()
+        project_payload["layout"] = LAYOUT_VERSION
 
         self._current_project_root = root
         self._project_payload = project_payload
 
-        self.annotation_store.set_root(str(root / "annotations"))
+        self.annotation_store.set_root(str(root))
         self.dataset_registry.clear()
-        await self.job_manager.set_jobs_root(str(root / "cache" / "jobs"))
+        await self.job_manager.set_jobs_root(str(layout.jobs))
 
         dataset_state = ProjectDatasetState.model_validate(project_payload.get("dataset") or {})
         if dataset_state.reference.dataset_id:

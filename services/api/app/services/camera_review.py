@@ -27,7 +27,7 @@ class CameraReviewService:
 
     def locate(self,sid):
         if Path(sid).name!=sid or '..' in sid:raise ValueError('Invalid sequence')
-        data=self.store.root.parent;parent=data/'camera_review_runs'/sid
+        data=self.store.project_root;parent=self.store.scene(sid).camera_review
         active=parent/'active.json'
         if active.exists():name=load(active)['run_id']
         else:
@@ -163,12 +163,15 @@ class CameraReviewService:
         draw.text((12,10),text,font=font,fill='white');stream=io.BytesIO();image.save(stream,format='JPEG',quality=93);return stream.getvalue()
 
     def _ensure_edit_layer(self,sid,run,cfg):
-        layer_id=f'{cfg["input_tracking_run"]}_camera_review';current=self.store._active_layer(sid)
-        if current not in (cfg['input_tracking_run'],layer_id):raise ReviewConflict('Active annotation layer changed; regenerate review for the new layer')
-        if current!=layer_id:
-            self.store.begin_tracking_run(sid,layer_id,dict(method='camera_review',review_run=cfg['run_id'],input_tracking_run=cfg['input_tracking_run']))
+        """The camera-review version on top of the reviewed version (made and activated on first use)."""
+        source=cfg['input_tracking_run'];current=self.store._active_layer(sid);scene=self.store.scene(sid)
+        if current==source:
+            layer_id=self.store.create_version(sid,'camera-review',parent=source,method='camera_review',review_run=cfg['run_id'],input_tracking_run=source)
             self.store.activate_tracking_run(sid,layer_id,dict(method='camera_review',review_run=cfg['run_id'],automatic_changes=False),0)
-        return layer_id
+            return layer_id
+        info=scene.read_version(current)
+        if info.get('kind')!='camera-review' or info.get('parent')!=source:raise ReviewConflict('Active annotation version changed; regenerate review for the new version')
+        return current
 
     def segmentation_evidence(self,sid,index):
         frame,raw=self.frame_review(sid,index);source=Path(raw['camera']['rgb']['path'])

@@ -1,4 +1,4 @@
-import json, math, sqlite3, tempfile, unittest
+import json, math, shutil, sqlite3, tempfile, unittest
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -29,6 +29,9 @@ class FakeAdapter:
     def get_tracking_pose_info(self, index):
         return dict(world_frame='map')
 
+    def get_frame_summary(self, index):
+        return dict(timestamp=100 + 0.1 * index)
+
 
 class FakeRegistry:
     def __init__(self, poses):
@@ -38,7 +41,7 @@ class FakeRegistry:
         return SimpleNamespace(adapter=self.adapter)
 
     def get_summary(self, sid):
-        return SimpleNamespace(total_frames=FRAMES, model_dump=lambda: dict(id=sid, total_frames=FRAMES))
+        return SimpleNamespace(name='Scene', total_frames=FRAMES, model_dump=lambda: dict(id=sid, total_frames=FRAMES))
 
 
 class GeometryTest(unittest.TestCase):
@@ -71,7 +74,7 @@ class GeometryTest(unittest.TestCase):
 class StudioEditsTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(); root = Path(self.tmp.name); self.sid = 'seq'
-        self.store = AnnotationStore(str(root / 'annotations')); self.base = root / 'annotations/seq/tracking_runs/base'; (self.base / 'frames').mkdir(parents=True)
+        self.root = root; self.store = AnnotationStore(str(root)); self.base = root / 'scenes/seq/versions/base'; (self.base / 'frames').mkdir(parents=True)
         self.poses = np.repeat(np.eye(4)[None], FRAMES, axis=0)
         for i in range(FRAMES):
             self.poses[i, :3, 3] = [2. * i, 0, 0]
@@ -80,10 +83,11 @@ class StudioEditsTest(unittest.TestCase):
             for b in boxes:
                 b.update(to_world(self.poses[i], b))
             (self.base / 'frames' / f'{i:06d}.json').write_text(json.dumps(dict(frame_index=i, annotations=boxes, annotations_2d=[])))
-        (self.base / 'run.json').write_text(json.dumps(dict(status='complete'))); (root / 'annotations/seq/active_layer.json').write_text(json.dumps(dict(run_id='base')))
+        (self.base / 'version.json').write_text(json.dumps(dict(id='base', kind='tracking', status='complete', parent=None)))
+        self.store.scene(self.sid).update_scene(active_version='base')
         self.originals = {p.name: p.read_bytes() for p in (self.base / 'frames').iterdir()}
         # Camera review run with one problem issue on T1 in frame 2.
-        run = root / 'camera_review_runs/seq/review'; (run / 'analysis/a').mkdir(parents=True)
+        run = root / 'scenes/seq/camera_review/review'; (run / 'analysis/a').mkdir(parents=True)
         cfg = dict(run_id='review', input_tracking_run='base', poses='poses.npz', prompts=['car', 'person'])
         (run / 'config.json').write_text(json.dumps(dict(config=cfg))); (run / 'active_analysis.json').write_text(json.dumps(dict(path='analysis/a/review.sqlite', status='complete')))
         db = sqlite3.connect(run / 'analysis/a/review.sqlite')
@@ -94,7 +98,7 @@ class StudioEditsTest(unittest.TestCase):
                    annotation_hash=fingerprint(b), metrics=dict(score=.9), reasons=[])
         db.execute('INSERT INTO issues VALUES(?,?,?,?,?,?,?)', ('issue2', 2, 'T1', 'car', 'problem', 'undersized_box', json.dumps(row))); db.commit(); db.close()
         self.review = CameraReviewService(self.store)
-        self.studio = StudioService(self.store, FakeRegistry(self.poses), self.review, 'http://worker')
+        self.studio = StudioService(self.store, FakeRegistry(self.poses), self.review, 'http://worker'); self.studio.snapshot_delay = None
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -109,7 +113,9 @@ class StudioEditsTest(unittest.TestCase):
         rev = self.frame(2)['T1-2']['_rev']
         r = self.studio.edit(self.sid, dict(kind='edit', label='move', issue_ids=['issue2'],
                                             changes=[dict(frame_index=2, ops=[dict(op='update', id='T1-2', rev=rev, set=dict(center=dict(x=20, y=1, z=0)))])]))
-        self.assertEqual(r['layer'], 'base_camera_review'); self.assert_originals()
+        self.assertTrue(r['layer'].endswith('_camera-review')); self.assert_originals()
+        self.assertEqual(self.store.scene(self.sid).read_version(r['layer'])['parent'], 'base')
+        self.assertEqual(self.studio.session(self.sid)['layers']['chain'], [r['layer'], 'base'])
         edited = self.frame(2)['T1-2']
         self.assertEqual(edited['source_stage'], 'manual'); self.assertTrue(edited['track_locked'])
         self.assertAlmostEqual(edited['world_center']['x'], 24.0)  # pose translation x=4 at frame 2
@@ -118,6 +124,22 @@ class StudioEditsTest(unittest.TestCase):
         self.assertEqual(self.frame(2)['T1-2']['center']['x'], 14.); self.assertEqual(self.review.issue(self.sid, 'issue2')[0]['review_status'], 'pending')
         self.studio.redo(self.sid, r['action_id']); self.assertEqual(self.frame(2)['T1-2']['center']['x'], 20)
         self.assertEqual(self.review.issue(self.sid, 'issue2')[0]['review_status'], 'resolved'); self.assert_originals()
+
+    def test_studio_edits_version_history_and_tracklist_snapshot(self):
+        shutil.rmtree(self.root / 'scenes/seq/camera_review')  # no camera review: edits get their own version
+        first = self.studio.edit(self.sid, dict(changes=[dict(frame_index=1, ops=[dict(op='update', id='T1-1', set=dict(yaw=.2))])]))
+        second = self.studio.edit(self.sid, dict(changes=[dict(frame_index=3, ops=[dict(op='delete', id='T1-3')])]))
+        scene = self.store.scene(self.sid); layer = first['layer']
+        self.assertTrue(layer.endswith('_edits')); self.assertEqual(second['layer'], layer)
+        self.assertEqual(scene.read_version(layer)['kind'], 'edits'); self.assertEqual(scene.read_version(layer)['parent'], 'base')
+        self.assertEqual(sorted(p.name for p in scene.frames_dir(layer).iterdir()), ['000001.json', '000003.json']); self.assert_originals()
+        self.assertTrue(scene.history_db.is_file()); self.assertTrue((scene.actions / f"{first['action_id']}.json").is_file())
+        path = self.studio.write_snapshot(self.sid)
+        self.assertEqual(path.parent, scene.version_dir(layer)); self.assertRegex(path.name, r'^tracklist_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.csv$')
+        rows = path.read_text().splitlines()
+        self.assertEqual(len(rows), 1 + (FRAMES - 1) + 2)  # header, T1 in every frame but 3, T2 in frames 0-1
+        self.assertIn('T1-1', path.read_text()); self.assertNotIn('T1-3', path.read_text())
+        self.assertEqual(self.studio.backfill_snapshots(self.sid), ['base']); self.assertIsNotNone(scene.latest_tracklist('base'))
 
     def test_stale_revision_is_refused(self):
         with self.assertRaises(StudioConflict):

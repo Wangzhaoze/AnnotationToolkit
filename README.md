@@ -56,7 +56,11 @@ docker compose build worker-base
 docker compose up -d
 ```
 
-If your checkpoints live somewhere else, override `WORKER_CKPT_ROOT` in your shell environment before running `docker compose up -d`.
+Everything the services write lives in one project folder, `RADELFT_ANNOTATION_ROOT`
+(default `D:/Datasets/RaDelft/annotation_v1`, mounted at `/annotation-v1`; see 1.4). The worker
+reads its weights from `<project>/checkpoints` (override with `WORKER_CKPT_ROOT`) and runtime state
+goes to `<project>/runtime` (override with `TOOLBOX_STATE_ROOT`); set these in your shell
+environment before running `docker compose up -d`.
 
 Open the toolkit:
 
@@ -68,12 +72,63 @@ Open the toolkit:
 - API: http://localhost:8000
 - Worker Base: http://localhost:8010
 
+**Local network**: all ports listen on every network interface, so other machines on the LAN open
+`http://<host IP or name>:3400` and `:3401` (e.g. `http://192.168.1.20:3400`). The "Windows" menu links
+to the other port on the same address the browser used. Every window, from any machine, joins the
+same sync relay; add `?sync=off` for a standalone window. There is no login: anyone who can reach
+the ports can view and edit the annotations, and the API (:8000) and worker (:8010) are reachable
+too, so only run it on a trusted network (or block those ports in the host firewall).
+
+### 1.4 Project Folder
+
+Open `/annotation-v1` as the project in the Studio (*Data* → project). Names with a time are UTC,
+`YYYY-MM-DD_HH-MM-SS`; the folder's own `README.md` explains it as well
+(`services/api/app/services/project_layout.py` builds every path):
+
+```
+annotation_v1/
+  project.json                        project state (dataset, UI), "layout": 2
+  calibration/<scene>/                accepted calibration (read-only for the services)
+  checkpoints/{openpcdet,yolo,wilddet3d,pointnet}/
+  scenes/<scene>/
+    scene.json                        sequence id, frames, active / previous / base version
+    versions/<time>_<kind>/           one folder per annotation version
+      version.json                    kind, status, parent version, method, source runs
+      report.json                     tracking / import statistics
+      tracklist_<time>.csv            every box the version shows (same columns as Export CSV)
+      frames/<frame>.json             stored annotations, read and written by the program
+    detections/<time>/                raw detections of Detection & Tracking
+    odometry/odometry_<time>.csv      full-SE3 LiDAR poses (+ .json: world frame, calibration hash)
+    odometry/reports/                 odometry build and audit reports
+    pipeline_state.json               Detection & Tracking settings and staged result
+    history/                          Studio undo history (studio_history.sqlite, actions/, archive/)
+    camera_review/ camera_inference/ camera_semantic/
+    backups/<time>_before_<version>.zip
+  cache/<scene>/{points,radar_maps,studio_index}/   rebuildable, safe to delete
+  runtime/                            app_state/, jobs/, logs/
+```
+
+Version kinds: `base` (the scene's first annotations), `tracking` (published Detection & Tracking
+result), `edits` (Studio changes: only the changed frames, the rest comes from the parent
+version), `camera-review`, `csv-import`, `lidar-tracking`. A version shows its own frames and,
+for the others, its parent's. The CSV snapshots are written by the program (the active version's
+a few seconds after the last edit); to load an edited tracklist use *Import CSV*.
+
+Projects in the older layout (`annotations/<sequence id>/tracking_runs`, `trk-*` folders,
+`ckpts/`, `odometry/<scene>/lidar_tracking_v1/poses.npz`) are refused when opened; convert them
+once (the first command only prints the plan; every old item is kept in `_legacy_backup_<time>/`):
+
+```bash
+docker compose exec api python -m app.tools.migrate_project_layout /annotation-v1
+docker compose exec api python -m app.tools.migrate_project_layout /annotation-v1 --apply
+```
+
 ### RaDelft Scene6 v4
 
 The RaDelft plugin includes the accepted Scene6 v4 calibration and its matching
 scan-motion cache under `services/datasets/radelft/calibration/Scene6`.
 The dataset is mounted read-only; generated point clouds and radar previews are
-stored under `storage/cache/radelft`. Radar previews are generated on demand by
+stored under `<project>/cache/<scene>/points` and `radar_maps`. Radar previews are generated on demand by
 default; set `RADELFT_RAMAP_PREPROCESS_ON_LOAD=1` to preprocess the full sequence.
 
 The adapter preserves the v4 rectified intrinsics and static sensor matrices,
@@ -83,8 +138,8 @@ point geometry. No additional hand-tuned rotations are applied. Existing annotat
 made under older calibration/point timing have a different sequence identity.
 
 For a reproducible example, load RaDelft / Scene6 and inspect LiDAR index 610
-(the timeline shows frame 611 because it counts from one). The sample project is
-`storage/projects/RaDelft-Scene6-v4`; exported results are written to
+(the timeline shows frame 611 because it counts from one). The project is
+`D:/Datasets/RaDelft/annotation_v1` (`/annotation-v1`); exported results are written to
 `reports/radelft_scene6_v4` (generated locally, not versioned). Run `python scripts/radelft_v4_demo.py --frame 610`
 after opening/loading the sequence to reproduce the real PV-RCNN inference and
 camera overlay. Detections are proposals, not reviewed ground truth.
@@ -101,22 +156,23 @@ editable Toolbox project, with all 2793 frame records, frozen exports, accepted
 calibration, navigation audit, code snapshots, installed weights and derived
 point caches. `start_toolbox.ps1` starts its archived code and opens the project.
 The active deployment mounts that directory's calibration and checkpoints;
-`TOOLBOX_STATE_ROOT` stores runtime state within the bundle. Raw Scene6 remains
+`TOOLBOX_STATE_ROOT` (default `<project>/runtime`) stores runtime state within the bundle. Raw Scene6 remains
 read-only at its existing location. PV-RCNN proposals use score >=0.3 and the
 frontal KITTI input ROI x=[0,70.4], y=[-40,40], z=[-3,1] metres. They are unreviewed
 and have no persistent track IDs; frame coverage does not imply 360-degree labels.
 
-Scene6 now also has a separate LiDAR-only offline tracking layer. The tracker
+Scene6 now also has a separate LiDAR-only offline tracking version. The tracker
 adapts CamLabel3D's class-wise assignment, tracklet joining and offline trajectory
-smoothing to full-SE3 LiDAR map poses. It accepts original detections strictly
+smoothing to full-SE3 LiDAR map poses (`scenes/Scene6/odometry/odometry_<time>.csv`, written by
+`scripts/build_radelft_tracking_odometry.py`; the API reads the newest one). It accepts original detections strictly
 above score 0.5, uses robust fixed track dimensions, and validates interpolation
 and past/future propagation against the actual LiDAR points. Its fixed scene map
 preserves vertical motion and is not surveyed geodetic ground truth.
 
 Open `annotation_v1/tracking/Scene6/lidar_only_v1/index.html` for the full-scene
 comparison video, track summary, provenance and validation. Tracking publishes a
-complete new layer through `active_layer.json`; raw frame JSON remains intact. The
-Studio top bar shows the layer it writes to; manual box edits go to a child layer and
+complete new version (`active_version` in `scene.json`); earlier versions remain intact. The
+Studio top bar shows the version it writes to; manual box edits go to a child `edits` version and
 are protected from the next automatic run.
 Use the full scene for scene-wide identities; partial runs have a separate ID
 namespace and need identity review at their range boundaries.
@@ -130,7 +186,7 @@ containers); its review and editing endpoints are `/studio/*` in
 
 - **Data and annotations** are separate entries in the top bar. *Data* (dataset and scene,
   read-only sensor data) opens or creates the project folder and loads a scene. *Annotations*
-  (the active annotation layer) exports and imports the whole scene as **one tracklist CSV**:
+  (the active annotation version) exports and imports the whole scene as **one tracklist CSV**:
   *Export CSV* downloads every saved box (in edit mode unsaved changes are saved first; also in
   the command palette), *Import CSV* replaces the scene's annotations with a CSV after backing
   up the current ones (same backup and history archive as *Publish*; every window reloads).
@@ -176,9 +232,9 @@ containers); its review and editing endpoints are `/studio/*` in
   unsupported fills, class flicker). Static objects are not judged by the camera (occlusion
   misleads it).
 - **Detection & tracking** (panel of the same name): four separate steps with editable
-  settings, kept per sequence in `annotations/<seq>/pipeline/state.json`.
+  settings, kept per scene in `scenes/<scene>/pipeline_state.json`.
   *Detection* runs every enabled model on every frame and keeps all its boxes (score >= 0.1)
-  with the LiDAR returns inside them (`detection_runs/<scene>/<run>/raw`), so the later steps
+  with the LiDAR returns inside them (`scenes/<scene>/detections/<time>/raw`), so the later steps
   re-run without inference. Per model: which model classes become which annotation class, the
   box score threshold and the track peak score (defaults: PV-RCNN KITTI car / pedestrian /
   bicycle, boxes >= 0.5, tracks with a box >= 0.6; VoxelNeXt nuScenes truck -> van / bus /
@@ -199,11 +255,11 @@ containers); its review and editing endpoints are `/studio/*` in
   and no other box. *Keep Studio edits*: tracks edited or accepted in the Studio are copied
   unchanged and the detections they cover are left out; detections deleted in the Studio stay
   deleted. With *only objects ahead* no written box (fixed size, pinned, filled or kept) lies
-  entirely behind the sensor. The result is staged, not shown;
-  *Publish* zips the active layer chain, layer pointers and Studio history
-  (`backups/<scene>_before_<run>_<time>.zip`), moves the history to
-  `annotations/<seq>/studio_archive/` and makes the result the active layer. A camera review
-  only applies to the layer it analysed.
+  entirely behind the sensor. The result is staged as `versions/<time>_tracking` (with its
+  tracklist CSV), not shown; *Publish* zips the active version chain, `scene.json` and Studio history
+  (`scenes/<scene>/backups/<time>_before_<version>.zip`), moves the history to
+  `history/archive/<time>_before_<version>/` and makes the result the active version. A camera
+  review only applies to the version it analysed.
 - **Object-level editing**: one track ID is one object. Class and size always apply to every
   frame of the track; position and heading apply to the current frame, unless the object is
   static. Gizmo, three-view drag handles, keyboard nudges, fit-to-points, auto-yaw.
@@ -225,7 +281,7 @@ containers); its review and editing endpoints are `/studio/*` in
 - **Playback**: camera frames and SAM3 mask outlines (polygons, ~10 KB per frame, drawn in the
   browser) are fetched with the LiDAR frame and prefetched ahead, so LiDAR, camera and masks
   change together, also during playback.
-- **Safety**: edits go to the camera-review child layer (parent layers never change); every
+- **Safety**: edits go to a child version (`edits` or camera review; parent versions never change); every
   action stores box-level before/after snapshots with undo/redo and refuses to overwrite
   newer edits.
 

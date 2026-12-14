@@ -5,11 +5,12 @@ returns inside it, so the filter and tracking steps can be re-run with other set
 without inference. Tracking only links boxes into track IDs and gives every track one
 size: it never moves, turns, adds, fills or interpolates a box.
 
-Layout (project = the annotation root's parent):
-  detection_runs/<scene>/<det-run>/raw/<model>/<frame>.json.gz   every box of every frame
-  detection_runs/<scene>/<det-run>/raw/<model>.npz                 the same, as arrays
-  annotations/<seq>/tracking_runs/<trk-run>/                       staged, then published layer
-  annotations/<seq>/pipeline/state.json                            settings and latest runs
+Layout (``scenes/<scene>/`` of the project, see ``project_layout``):
+  detections/<time>/raw/<model>/<frame>.json.gz      every box of every frame
+  detections/<time>/raw/<model>.npz                  the same, as arrays
+  versions/<time>_tracking/                          staged, then published version (+ tracklist CSV)
+  pipeline_state.json                                settings and latest runs
+  backups/<time>_before_<version>.zip                what a publish replaced
 """
 from __future__ import annotations
 
@@ -30,8 +31,9 @@ from scipy.optimize import linear_sum_assignment
 from scipy.spatial import cKDTree
 
 from app.services.camera_review import save
+from app.services.project_layout import utc_stamp, write_tracklist_snapshot
 from app.services.studio_geometry import FAMILY, from_world, in_front, points_in_box, to_world, vec, world_quaternion, xyz
-from app.services.studio_index import MOTION_SPREAD, pin_pose
+from app.services.studio_index import MOTION_SPREAD, compact, pin_pose
 from app.services.studio_tracklist import parse_csv, to_csv
 
 RAW_FLOOR = 0.1
@@ -68,7 +70,7 @@ def now() -> str:
 
 
 def stamp() -> str:
-    return datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')
+    return utc_stamp()
 
 
 def load(path: Path):
@@ -321,31 +323,34 @@ class PipelineService:
         self.on_publish = None  # (sid, run) -> None, set by the router to notify the Studio windows
 
     # paths and state
+    def _layout(self, sid):
+        return self.store.scene(sid)
+
     def _seq(self, sid) -> Path:
-        return self.store._sequence_root(sid)
+        return self._layout(sid).root
 
     def _project(self) -> Path:
-        return self.store.root.parent
+        return self.store.project_root
 
     def _scene(self, sid) -> str:
         return self.registry.get_summary(sid).name
 
     def _det_dir(self, sid, run: str) -> Path:
-        if Path(run).name != run:
-            raise ValueError('Invalid detection run')
-        return self._project() / 'detection_runs' / self._scene(sid) / run
+        return self._layout(sid).detection_dir(run)
 
     def _layer_dir(self, sid, run: str) -> Path:
-        if Path(run).name != run:
-            raise ValueError('Invalid tracking run')
-        return self._seq(sid) / 'tracking_runs' / run
+        return self._layout(sid).version_dir(run)
 
     def _state(self, sid) -> dict:
-        path = self._seq(sid) / 'pipeline' / 'state.json'
+        path = self._layout(sid).pipeline_state
         return load(path) if path.is_file() else {}
 
     def _save_state(self, sid, state: dict) -> None:
-        save(self._seq(sid) / 'pipeline' / 'state.json', state)
+        save(self._layout(sid).pipeline_state, state)
+
+    def _snapshot(self, sid, run: str, frames: list[list[dict]], times) -> None:
+        """tracklist_<time>.csv of a version from its compact rows (all frames)."""
+        write_tracklist_snapshot(self._layer_dir(sid, run), to_csv(self._scene(sid), frames, [float(t) for t in times]))
 
     def settings(self, sid, patch: dict | None = None) -> dict:
         """Stored settings (defaults where unset), with ``patch`` applied on top."""
@@ -408,7 +413,7 @@ class PipelineService:
         tracking = None
         if state.get('tracking'):
             report = self._layer_dir(sid, state['tracking']) / 'report.json'
-            run = self._layer_dir(sid, state['tracking']) / 'run.json'
+            run = self._layer_dir(sid, state['tracking']) / 'version.json'
             if report.is_file():
                 r = load(report)
                 tracking = dict(run_id=state['tracking'], status=load(run).get('status') if run.is_file() else None, created=r.get('created'),
@@ -454,7 +459,7 @@ class PipelineService:
         with self.lock:
             state = self._state(sid); run = state.get('detection')
             if fresh or not run or not self._det_dir(sid, run).is_dir():
-                run = f'det-{stamp()}'
+                run = self._layout(sid).new_detection_id()
                 save(self._det_dir(sid, run) / 'config.json', dict(run_id=run, sequence_id=sid, raw_floor=RAW_FLOOR, created=now()))
                 state['detection'] = run; self._save_state(sid, state)
         total = self.registry.get_summary(sid).total_frames
@@ -576,7 +581,7 @@ class PipelineService:
     def start_tracking(self, sid, settings: dict) -> dict:
         settings = self.save_settings(sid, settings)
         total = self.registry.get_summary(sid).total_frames
-        run = f'trk-{stamp()}'
+        run = self._layout(sid).new_version_id('tracking')
         return self._start(sid, 'track', lambda job: self._track(sid, run, settings, job), total, run_id=run)
 
     def _track(self, sid, run: str, settings: dict, job: dict) -> dict:
@@ -640,8 +645,8 @@ class PipelineService:
             job['message'] = 'fill'
             self._fill(sid, run, [s for s in summaries if s['static']], out, poses, cfg, settings['filter'], world_frame, job)
         layer = self._layer_dir(sid, run); (layer / 'frames').mkdir(parents=True, exist_ok=True)
-        save(layer / 'run.json', dict(run_id=run, status='staging', parent_layer=None, method='studio_pipeline', detection_run=det_run, config=settings,
-                                      kept_edits_from=edits['layer'] if edits else None))
+        save(layer / 'version.json', dict(id=run, kind='tracking', status='staging', created=now(), parent=None, method='studio_pipeline',
+                                          detection_run=det_run, config=settings, kept_edits_from=edits['layer'] if edits else None))
         job['message'] = 'write'; job['done'] = 0
         for i, boxes in enumerate(out):
             if job['cancel']:
@@ -668,7 +673,8 @@ class PipelineService:
                                    spread=round(t['spread'], 3), peak_score=round(t['peak'], 4), first=t['obs'][0][0], last=t['obs'][-1][0],
                                    boxes=len(t['obs']), pieces=t['pieces'], filled=t['filled']) for t in summaries])
         save(layer / 'report.json', report)
-        save(layer / 'run.json', dict(load(layer / 'run.json'), status='staged'))
+        self._snapshot(sid, run, [[compact(b) for b in rows] for rows in out], times)
+        save(layer / 'version.json', dict(load(layer / 'version.json'), status='staged'))
         with self.lock:
             state = self._state(sid); state['tracking'] = run; self._save_state(sid, state)
         return dict(run_id=run, tracks=len(labels), boxes=sum(boxes.values()))
@@ -694,8 +700,8 @@ class PipelineService:
                 ahead = [b for b in boxes if in_front(b)]
                 behind += len(boxes) - len(ahead); kept[i] = ahead
         deleted: set[str] = set()
-        for layer in layers[1:-1]:
-            manifest = self._layer_dir(sid, layer) / 'run.json'
+        for layer in layers[1:]:
+            manifest = self._layer_dir(sid, layer) / 'version.json'
             info = load(manifest) if manifest.is_file() else {}
             if info.get('method') == 'studio_pipeline' and info.get('detection_run') == det_run:
                 current = {r['id'] for frame in rows for r in frame}
@@ -768,49 +774,44 @@ class PipelineService:
     # ------------------------------------------------------------ publish
     def start_publish(self, sid) -> dict:
         state = self._state(sid); run = state.get('tracking')
-        if not run or not (self._layer_dir(sid, run) / 'run.json').is_file():
+        if not run or not (self._layer_dir(sid, run) / 'version.json').is_file():
             raise ValueError('Run tracking first')
-        if load(self._layer_dir(sid, run) / 'run.json').get('status') != 'staged':
+        if load(self._layer_dir(sid, run) / 'version.json').get('status') != 'staged':
             raise ValueError(f'{run} is not a staged tracking result')
         return self._start(sid, 'publish', lambda job: self._publish(sid, run, job), 0, run_id=run)
 
     def _chain(self, sid) -> list[str]:
-        chain, layer = [], self.store._active_layer(sid)
-        while layer and layer not in chain:
-            chain.append(layer)
-            manifest = self._seq(sid) / 'tracking_runs' / layer / 'run.json'
-            layer = load(manifest).get('parent_layer') if manifest.is_file() else None
-        return chain
+        return self._layout(sid).chain(self.store._active_layer(sid))
 
     def _publish(self, sid, run: str, job: dict, source: dict | None = None) -> dict:
-        seq = self._seq(sid); total = self.registry.get_summary(sid).total_frames; layer = self._layer_dir(sid, run)
+        scene = self._layout(sid); seq = scene.root; total = self.registry.get_summary(sid).total_frames; layer = self._layer_dir(sid, run)
         if sum(1 for _ in (layer / 'frames').glob('*.json')) != total:
             raise ValueError('Tracking result is incomplete')
         previous = self.store._active_layer(sid); chain = self._chain(sid); tag = stamp()
-        # Back up what is replaced: layer pointers, Studio history and the active layer chain.
-        files = [p for p in (seq / n for n in ('active_layer.json', 'previous_active_layer.json', 'detection_source.json')) if p.is_file()]
-        if (seq / 'studio').is_dir():
-            files += [p for p in (seq / 'studio').rglob('*') if p.is_file()]
+        # Back up what is replaced: scene.json, the Studio history and the active version chain.
+        history = [p for p in (scene.history_db, scene.actions) if p.exists()]
+        files = [scene.scene_file] if scene.scene_file.is_file() else []
+        for item in history:
+            files += [item] if item.is_file() else [p for p in item.rglob('*') if p.is_file()]
         for name in chain:
-            files += [p for p in (seq / 'tracking_runs' / name).rglob('*') if p.is_file()]
+            files += [p for p in scene.version_dir(name).rglob('*') if p.is_file()]
         job['total'] = len(files)
-        archive = self._project() / 'backups' / f'{self._scene(sid)}_before_{run}_{tag}.zip'; archive.parent.mkdir(parents=True, exist_ok=True)
+        archive = scene.backups / f'{tag}_before_{run}.zip'; archive.parent.mkdir(parents=True, exist_ok=True)
         temp = archive.with_suffix('.tmp')
         with zipfile.ZipFile(temp, 'w', zipfile.ZIP_DEFLATED, compresslevel=3) as z:
-            z.writestr('BACKUP.json', json.dumps(dict(sequence_id=sid, created=now(), replaced_layer=previous, layer_chain=chain, new_layer=run,
-                                                      restore='Copy the files back under annotations/<sequence_id>/ and restore active_layer.json'), indent=2))
+            z.writestr('BACKUP.json', json.dumps(dict(sequence_id=sid, scene=scene.name, created=now(), replaced_version=previous, version_chain=chain,
+                                                      new_version=run, restore=f'Copy the files back into scenes/{scene.name}/ '
+                                                                                'and set active_version in scene.json'), indent=2))
             for k, path in enumerate(files):
                 z.write(path, path.relative_to(seq).as_posix()); job['done'] = k + 1
         temp.replace(archive)
         with self.studio.lock:
-            if (seq / 'studio').is_dir():
-                target = seq / 'studio_archive' / f'before_{run}_{tag}'; target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(seq / 'studio'), str(target))
-            save(layer / 'run.json', dict(load(layer / 'run.json'), status='complete', published=now(), replaced_layer=previous))
-            if previous and previous != run:
-                save(seq / 'previous_active_layer.json', dict(run_id=previous))
-            save(seq / 'active_layer.json', dict(run_id=run, method='studio_pipeline', report=f'tracking_runs/{run}/report.json'))
-            self.store._active_layers[sid] = run; self.store._cache.pop(sid, None)
+            if history:
+                target = scene.history_archive / f'{tag}_before_{run}'; target.mkdir(parents=True, exist_ok=True)
+                for item in history:
+                    shutil.move(str(item), str(target / item.name))
+            save(layer / 'version.json', dict(load(layer / 'version.json'), status='complete', published=now(), replaced=previous))
+            self.store.set_active_version(sid, run, previous=previous if previous and previous != run else None)
         self.store.notify_write(None)
         with self.lock:
             state = self._state(sid)
@@ -835,7 +836,7 @@ class PipelineService:
     def start_import(self, sid, text: str, name: str = '') -> dict:
         """Check a tracklist CSV, then make it the active annotations (the current ones are backed up first)."""
         frames, stats = parse_csv(text, self._scene(sid), self._timestamps(sid))
-        poses = self.studio.poses(sid); run = f'csv-{stamp()}'; name = Path(name or 'tracklist.csv').name[:120]
+        poses = self.studio.poses(sid); run = self._layout(sid).new_version_id('csv-import'); name = Path(name or 'tracklist.csv').name[:120]
         return self._start(sid, 'import', lambda job: self._import(sid, run, frames, stats, name, poses, job), len(frames), run_id=run, file=name, **stats)
 
     def _import(self, sid, run: str, frames: list[list[dict]], stats: dict, name: str, poses, job: dict) -> dict:
@@ -844,7 +845,7 @@ class PipelineService:
         except Exception:
             world_frame = None
         layer = self._layer_dir(sid, run); (layer / 'frames').mkdir(parents=True, exist_ok=True)
-        save(layer / 'run.json', dict(run_id=run, status='staging', parent_layer=None, method='csv_import', file=name))
+        save(layer / 'version.json', dict(id=run, kind='csv-import', status='staging', created=now(), parent=None, method='csv_import', file=name))
         for i, boxes in enumerate(frames):
             if job['cancel']:
                 return dict(run_id=run)
@@ -857,6 +858,7 @@ class PipelineService:
             job['done'] = i + 1
         save(layer / 'report.json', dict(run_id=run, created=now(), method='csv_import', file=name, totals=dict(tracks=stats['tracks'], boxes=stats['boxes']),
                                          classes=stats['classes']))
-        save(layer / 'run.json', dict(load(layer / 'run.json'), status='staged'))
+        self._snapshot(sid, run, [[compact(b) for b in boxes] for boxes in frames], self._timestamps(sid))
+        save(layer / 'version.json', dict(load(layer / 'version.json'), status='staged'))
         job['done'] = 0
         return self._publish(sid, run, job, dict(source='csv', file=name))

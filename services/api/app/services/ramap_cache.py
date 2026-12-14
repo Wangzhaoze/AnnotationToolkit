@@ -20,7 +20,7 @@ from typing import Iterable
 
 import numpy as np
 
-RAMAP_DIR_NAME = "RAMaps"
+RAMAP_DIR_NAME = "radar_maps"  # cache/<scene>/radar_maps/
 RAMAP_STATUS_FILENAME = ".ramap_cache_status.json"
 RAMAP_MANIFEST_FILENAME = ".ramap_cache_manifest.tsv"
 RAMAP_LOG_FILENAME = ".ramap_cache.log"

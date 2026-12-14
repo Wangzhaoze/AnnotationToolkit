@@ -1,8 +1,9 @@
-"""In-memory index of the active annotation layer for Annotation Studio.
+"""In-memory index of the active annotation version for Annotation Studio.
 
 Reading every frame JSON over a Windows bind mount takes ~10 s, so complete
-(immutable) layers are cached on disk as compact rows. Sparse editable child
-layers are re-read on start and refreshed through store write notifications.
+(immutable) versions are cached as compact rows in ``cache/<scene>/studio_index/``.
+Sparse editable child versions are re-read on start and refreshed through store
+write notifications.
 """
 from __future__ import annotations
 
@@ -60,28 +61,33 @@ def pin_pose(rows: list[dict]) -> tuple[np.ndarray, list[float]]:
 
 
 class LayerIndex:
-    def __init__(self, store, total_frames: int, sid: str):
-        self.store = store; self.sid = sid; self.total = total_frames
+    """Compact rows of every frame of a version and its parents (``top``; default: the active version)."""
+
+    def __init__(self, store, total_frames: int, sid: str, top: str | None = None):
+        self.store = store; self.sid = sid; self.total = total_frames; self.top = top
         self.lock = threading.RLock(); self.frames: list[list[dict]] | None = None; self.source: list[str | None] = []
         self.dirty: set[int] = set(); self._tracks = None; self.generation = 0
 
     # ------------------------------------------------------------------ build
-    def _layers(self) -> list[str | None]:
-        chain, layer, seen = [], self.store._active_layer(self.sid), set()
-        while layer and layer not in seen:
-            seen.add(layer); chain.append(layer)
-            manifest = self._root() / 'tracking_runs' / layer / 'run.json'
-            layer = json.loads(manifest.read_text()).get('parent_layer') if manifest.is_file() else None
-        return chain + [None]
+    def _layers(self) -> list[str]:
+        """The version chain, nearest first."""
+        return self.store.scene(self.sid).chain(self.top or self.store._active_layer(self.sid))
 
     def _root(self) -> Path:
         return self.store._sequence_root(self.sid)
 
     def _dir(self, layer: str | None) -> Path:
-        return self._root() / 'tracking_runs' / layer / 'frames' if layer else self._root() / 'frames'
+        return self.store.scene(self.sid).frames_dir(layer) if layer else self._root() / 'frames'
 
     def _cache_path(self, layer: str) -> Path:
-        return self.store.root.parent / 'cache' / 'studio' / self.sid / f'{layer}.json.gz'
+        return self.store.scene(self.sid).studio_index_cache / f'{layer}.json.gz'
+
+    def _locate(self, frame_index: int, layers: list[str] | None = None) -> tuple[str | None, Path | None]:
+        for layer in self._layers() if layers is None else layers:
+            path = self._dir(layer) / f'{frame_index:06d}.json'
+            if path.is_file():
+                return layer, path
+        return None, None
 
     @staticmethod
     def _read(path: Path) -> list[dict]:
@@ -90,8 +96,8 @@ class LayerIndex:
     def _load_layer(self, layer: str | None, indices: set[int]) -> dict[int, list[dict]]:
         complete = False
         if layer:
-            manifest = self._root() / 'tracking_runs' / layer / 'run.json'
-            info = json.loads(manifest.read_text()) if manifest.is_file() else {}
+            manifest = self.store.scene(self.sid).version_file(layer)
+            info = json.loads(manifest.read_text(encoding='utf-8')) if manifest.is_file() else {}
             complete = info.get('status') == 'complete' and len(indices) >= self.total
             stamp = manifest.stat().st_mtime_ns if manifest.is_file() else 0
         if complete:
@@ -131,9 +137,10 @@ class LayerIndex:
             if self.frames is None:
                 self._build()
             if self.dirty:
+                layers = self._layers()
                 for i in sorted(self.dirty):
-                    path = self.store._frame_path(self.sid, i)
-                    self.frames[i] = self._read(path) if path.is_file() else []
+                    layer, path = self._locate(i, layers)
+                    self.frames[i] = self._read(path) if path else []; self.source[i] = layer
                 self.dirty.clear(); self._tracks = None; self.generation += 1
             return self.frames
 

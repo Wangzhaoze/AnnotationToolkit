@@ -3,6 +3,9 @@
 Re-register v4 deskewed scans every 0.5s, then distribute each endpoint correction
 over the preserved scan-motion prior. The scene map is a fixed local gauge, not
 a surveyed ENU pose of the GNSS antenna. No flat-road constraint is applied.
+
+Writes the poses the API reads, scenes/Scene6/odometry/odometry_<UTC time>.csv (+ .json),
+into the annotation project, and the build reports into scenes/Scene6/odometry/reports/.
 """
 from pathlib import Path
 import os
@@ -12,10 +15,13 @@ import numpy as np
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'services/api'))
 from app.adapters.radelft_alignment import RaDelftAlignment,fractional_motion
+from app.services.odometry_csv import read_odometry,write_odometry
+from app.services.project_layout import utc_stamp
 from audit_radelft_odometry import icp
 
 DATA=Path('D:/Datasets/RaDelft');TARGET=DATA/'annotation_v1'
 OUT=ROOT/'reports/radelft_scene6_v4/tracking_v1/odometry'
+SCENE=TARGET/'scenes/Scene6'
 
 
 def register(item):
@@ -33,7 +39,7 @@ def main():
     OUT.mkdir(parents=True,exist_ok=True);started=time.perf_counter()
     ros=DATA/'Scene6/rosDS';files=sorted((ros/'rslidar_points').glob('*.npy'))
     align=RaDelftAlignment(TARGET/'calibration/Scene6/calibration.json',files,ros)
-    corrected={p.name:p for p in (TARGET/'cache/radelft/Scene6/points').rglob('*.npy')}
+    corrected={p.name:p for p in (TARGET/'cache/Scene6/points').rglob('*.npy')}
     assert len(corrected)==len(files)==2793
     stops=list(range(0,len(files),5))
     if stops[-1]!=len(files)-1:stops.append(len(files)-1)
@@ -62,6 +68,13 @@ def main():
                 review_frames=int(review.sum()),world_frame='Scene6_lidar_map_v1',not_absolute_geodetic=True,flat_height_constraint=False,
                 calibration_sha256=align.sha256,elapsed_s=time.perf_counter()-started)
     (OUT/'summary.json').write_text(json.dumps(report,indent=2));print(json.dumps(report),flush=True)
+    csv_path,_=write_odometry(SCENE/'odometry',utc_stamp(),poses,align.timestamps,review,dict(
+        world_frame='Scene6_lidar_map_v1',calibration_sha256=align.sha256,pose_reference='native LiDAR header',
+        source='0.5s fresh deskewed point-plane ICP with v4 inter-keyframe motion (scripts/build_radelft_tracking_odometry.py)',summary=report))
+    error=float(np.abs(read_odometry(csv_path)['poses']-poses).max());assert error<1e-9,error
+    reports=SCENE/'odometry/reports/lidar_tracking_v1';reports.mkdir(parents=True,exist_ok=True)
+    for name in ('summary.json','keyframe_registration.json'):(reports/name).write_bytes((OUT/name).read_bytes())
+    print(f'Wrote {csv_path} (max round-trip error {error:.2e})',flush=True)
 
 
 if __name__=='__main__':main()

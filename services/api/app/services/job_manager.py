@@ -897,7 +897,7 @@ class JobManager:
             job.progress = self._tracking_progress("writing_results", 0, job.total_frames)
             job.message = "Applying tracked annotations"
             await self._broadcast(job)
-            self.annotation_store.begin_tracking_run(request.sequence_id,job_id,tracking_config)
+            version_id = self.annotation_store.begin_tracking_run(request.sequence_id, job_id, tracking_config)
             for offset, frame_index in enumerate(range(request.start_frame, request.end_frame + 1), start=1):
                 if await self._finish_if_cancelled(job, control):
                     return
@@ -906,13 +906,13 @@ class JobManager:
                     existing_annotations=existing_annotations,
                     tracked_annotations=tracked_annotations.get(frame_index, []),
                 )
-                self.annotation_store.write_tracking_frame(request.sequence_id,job_id,frame_index,next_annotations)
+                self.annotation_store.write_tracking_frame(request.sequence_id, version_id, frame_index, next_annotations)
                 job.processed_frames = offset
                 job.progress = self._tracking_progress("writing_results", offset, job.total_frames)
                 job.current_frame = frame_index
                 job.message = f"Writing tracking results ({offset}/{job.total_frames})"
                 await self._broadcast(job)
-            self.annotation_store.activate_tracking_run(request.sequence_id,job_id,result_payload.get('report',{}),job.total_frames)
+            self.annotation_store.activate_tracking_run(request.sequence_id, version_id, result_payload.get('report', {}), job.total_frames)
         except asyncio.CancelledError:
             if job.status != "cancelled":
                 job.status = "cancelled"

@@ -174,24 +174,24 @@ class FakeRegistry:
 class PipelineServiceTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(); self.root = Path(self.tmp.name); self.sid = 'seq'
-        self.store = AnnotationStore(str(self.root / 'annotations'))
-        old = self.root / 'annotations/seq/tracking_runs/old'; (old / 'frames').mkdir(parents=True)
+        self.store = AnnotationStore(str(self.root)); self.scene = self.store.scene(self.sid); self.seq = self.root / 'scenes/seq'
+        old = self.seq / 'versions/old'; (old / 'frames').mkdir(parents=True)
         for i in range(FRAMES):
             (old / 'frames' / f'{i:06d}.json').write_text(json.dumps(dict(frame_index=i, annotations=[], annotations_2d=[])))
-        (old / 'run.json').write_text(json.dumps(dict(run_id='old', status='complete')))
-        (self.root / 'annotations/seq/active_layer.json').write_text(json.dumps(dict(run_id='old')))
-        (self.root / 'annotations/seq/studio').mkdir(); (self.root / 'annotations/seq/studio/history.sqlite').write_bytes(b'history')
-        # A camera review of the old layer.
-        run = self.root / 'camera_review_runs/seq/review'; (run / 'analysis').mkdir(parents=True)
+        (old / 'version.json').write_text(json.dumps(dict(id='old', kind='tracking', status='complete', parent=None)))
+        self.scene.update_scene(active_version='old')
+        (self.seq / 'history').mkdir(); (self.seq / 'history/studio_history.sqlite').write_bytes(b'history')
+        # A camera review of the old version.
+        run = self.seq / 'camera_review/review'; (run / 'analysis').mkdir(parents=True)
         (run / 'config.json').write_text(json.dumps(dict(config=dict(run_id='review', input_tracking_run='old', prompts=['car']))))
         (run / 'active_analysis.json').write_text(json.dumps(dict(path='analysis/review.sqlite', status='complete')))
         self.poses = np.repeat(np.eye(4)[None], FRAMES, axis=0)
         registry = FakeRegistry(self.poses); self.adapter = registry.adapter
         self.adapter.empty = self.root / 'empty.npy'; self.adapter.clouds = {}; np.save(self.adapter.empty, np.zeros((0, 4), np.float32))
-        self.studio = StudioService(self.store, registry, CameraReviewService(self.store), 'http://worker')
+        self.studio = StudioService(self.store, registry, CameraReviewService(self.store), 'http://worker'); self.studio.snapshot_delay = None
         self.pipeline = PipelineService(self.studio)
         # Raw detections as the detection step stores them: a parked car in every frame, a ghost in two.
-        det = self.root / 'detection_runs/Scene/det-1/raw'; det.mkdir(parents=True)
+        det = self.seq / 'detections/det-1/raw'; det.mkdir(parents=True)
         frame = np.r_[np.arange(FRAMES), [2, 3]]; order = np.argsort(frame, kind='stable')
         boxes = np.array([[15 + .02 * i, 3, -1, 4.2 + .05 * (i % 3), 1.9, 1.5, .1 * i] for i in range(FRAMES)] + [[40, -8, -1, 4.5, 2, 1.6, 0]] * 2, dtype=np.float32)
         np.savez_compressed(det / 'kitti_model.npz', frame=frame[order].astype(np.int32), cls=np.zeros(FRAMES + 2, np.int16), names=np.array(['Car']),
@@ -205,12 +205,12 @@ class PipelineServiceTest(unittest.TestCase):
     def write_raw(self, boxes):
         """Raw kitti detections: (frame, x, y, yaw, score)."""
         boxes = sorted(boxes, key=lambda b: b[0])
-        np.savez_compressed(self.root / 'detection_runs/Scene/det-1/raw/kitti_model.npz', frame=np.array([b[0] for b in boxes], np.int32),
+        np.savez_compressed(self.seq / 'detections/det-1/raw/kitti_model.npz', frame=np.array([b[0] for b in boxes], np.int32),
                             cls=np.zeros(len(boxes), np.int16), names=np.array(['Car']), score=np.array([b[4] for b in boxes], np.float32),
                             box=np.array([[b[1], b[2], -1, 4.2, 1.9, 1.5, b[3]] for b in boxes], np.float32), points=np.full(len(boxes), 60, np.int32))
 
     def frames(self, run):
-        layer = self.root / 'annotations/seq/tracking_runs' / run / 'frames'
+        layer = self.seq / 'versions' / run / 'frames'
         return [json.loads((layer / f'{i:06d}.json').read_text())['annotations'] for i in range(FRAMES)]
 
     def test_static_object_is_pinned_and_filled(self):
@@ -230,7 +230,7 @@ class PipelineServiceTest(unittest.TestCase):
             self.assertEqual((b['track_id'], b['motion_state'], b['tracking']['motion_source']), ('T00001', 'static', 'tracking'))
         self.assertEqual([round(b['detection']['original_center']['x'], 4) for b in detected], [round(15 + .02 * i, 4) for i in (0, 1, 2, 3, 4, 7)])
         self.assertEqual((fill['id'], fill['tracking']['point_support']['points']), ('T00001-fill-000005', 20))
-        report = json.loads((self.root / 'annotations/seq/tracking_runs/trk-1/report.json').read_text())
+        report = json.loads((self.seq / 'versions/trk-1/report.json').read_text())
         self.assertEqual(report['static'], dict(objects=1, boxes=6, linked=0, filled=1, pinned=True))
         # Without pinning and filling the detector's boxes are kept as they are.
         settings = self.pipeline.validate(dict(self.settings, tracking=dict(static_pin=False, static_fill=False)))
@@ -265,7 +265,7 @@ class PipelineServiceTest(unittest.TestCase):
         self.assertEqual({b['track_id'] for b in other}, {'T00001' if driving != 'T00001' else 'T00002'})
         self.assertNotIn(gone, {b['id'] for b in other})  # deleted in the Studio, so not tracked again
         self.assertEqual(len(other), FRAMES - 1)
-        report = json.loads((self.root / 'annotations/seq/tracking_runs/trk-2/report.json').read_text())
+        report = json.loads((self.seq / 'versions/trk-2/report.json').read_text())
         self.assertEqual({k: report['kept'][k] for k in ('tracks', 'boxes', 'deleted', 'covered', 'behind')}, dict(tracks=1, boxes=FRAMES, deleted=1, covered=FRAMES, behind=0))
 
     def test_track_then_publish_backs_up_and_switches_layer(self):
@@ -275,7 +275,10 @@ class PipelineServiceTest(unittest.TestCase):
         result = self.pipeline._track(self.sid, 'trk-1', self.pipeline.validate(dict(self.settings, tracking=dict(static_pin=False))), job)
         self.assertEqual((result['tracks'], result['boxes']), (1, FRAMES))  # the two-frame ghost is not a track
         self.assertEqual(self.store._active_layer(self.sid), 'old')  # staged, not shown yet
-        layer = self.root / 'annotations/seq/tracking_runs/trk-1'
+        layer = self.seq / 'versions/trk-1'
+        self.assertEqual(json.loads((layer / 'version.json').read_text())['status'], 'staged')
+        snapshot, = layer.glob('tracklist_*.csv')
+        self.assertRegex(snapshot.name, r'^tracklist_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.csv$'); self.assertEqual(len(snapshot.read_text().splitlines()), 1 + FRAMES)
         boxes = [json.loads((layer / 'frames' / f'{i:06d}.json').read_text())['annotations'] for i in range(FRAMES)]
         self.assertTrue(all(len(b) == 1 and b[0]['track_id'] == 'T00001' for b in boxes))
         for i, (b,) in enumerate(boxes):
@@ -285,14 +288,16 @@ class PipelineServiceTest(unittest.TestCase):
         self.assertTrue(self.studio._review_bound(self.sid, dict(input_tracking_run='old')))  # still the active layer
         self.pipeline._publish(self.sid, 'trk-1', dict(done=0, total=0, cancel=False))
         self.assertEqual(self.store._active_layer(self.sid), 'trk-1')
-        self.assertEqual(json.loads((layer / 'run.json').read_text())['status'], 'complete')
-        self.assertFalse((self.root / 'annotations/seq/studio').exists())
-        archived = list((self.root / 'annotations/seq/studio_archive').glob('before_trk-1_*/history.sqlite'))
+        self.assertEqual(json.loads((layer / 'version.json').read_text())['status'], 'complete')
+        scene = json.loads((self.seq / 'scene.json').read_text())
+        self.assertEqual((scene['active_version'], scene['previous_version']), ('trk-1', 'old'))
+        self.assertFalse((self.seq / 'history/studio_history.sqlite').exists())
+        archived = list((self.seq / 'history/archive').glob('*_before_trk-1/studio_history.sqlite'))
         self.assertEqual(len(archived), 1)
-        backup, = (self.root / 'backups').glob('Scene_before_trk-1_*.zip')
+        backup, = (self.seq / 'backups').glob('*_before_trk-1.zip')
         with zipfile.ZipFile(backup) as z:
             names = set(z.namelist())
-        self.assertTrue({'active_layer.json', 'studio/history.sqlite', 'tracking_runs/old/run.json', 'tracking_runs/old/frames/000000.json'} <= names)
+        self.assertTrue({'scene.json', 'history/studio_history.sqlite', 'versions/old/version.json', 'versions/old/frames/000000.json'} <= names)
         # The old layer's camera review no longer applies, and nothing falls back to the old layer.
         self.assertIsNone(self.studio._review(self.sid))
         self.assertEqual(self.studio.history(self.sid), [])
@@ -303,7 +308,7 @@ class PipelineServiceTest(unittest.TestCase):
         self.pipeline._track(self.sid, 'trk-1', self.pipeline.validate(self.settings), dict(done=0, total=FRAMES, cancel=False))
         self.pipeline._publish(self.sid, 'trk-1', dict(done=0, total=0, cancel=False))
         name, text = self.pipeline.export_csv(self.sid)
-        self.assertTrue(name.startswith('Scene_tracklist_') and name.endswith('.csv'))
+        self.assertRegex(name, r'^Scene_tracklist_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.csv$')
         lines = text.splitlines()
         self.assertEqual(lines[0].split(','), COLUMNS); self.assertEqual(len(lines), 1 + FRAMES)
         first = dict(zip(COLUMNS, lines[1].split(',')))
@@ -319,10 +324,11 @@ class PipelineServiceTest(unittest.TestCase):
             import time; time.sleep(0.05)
         self.assertEqual(self.pipeline.jobs[self.sid]['status'], 'done', self.pipeline.jobs[self.sid].get('error'))
         run = job['run_id']
-        self.assertTrue(run.startswith('csv-')); self.assertEqual(self.store._active_layer(self.sid), run)
+        self.assertTrue(run.endswith('_csv-import')); self.assertEqual(self.store._active_layer(self.sid), run)
+        self.assertEqual(len(list((self.seq / 'versions' / run).glob('tracklist_*.csv'))), 1)
         self.assertEqual(self.pipeline._state(self.sid)['published'][-1]['file'], 'mine.csv')
         back = {b['id']: b for i in range(FRAMES) for b in self.studio.frame_boxes(self.sid, i)['boxes']}
-        before = {b['id']: b for i in range(FRAMES) for b in json.loads((self.root / f'annotations/seq/tracking_runs/trk-1/frames/{i:06d}.json').read_text())['annotations']}
+        before = {b['id']: b for i in range(FRAMES) for b in json.loads((self.seq / f'versions/trk-1/frames/{i:06d}.json').read_text())['annotations']}
         self.assertEqual(set(back), set(before))
         for k, b in before.items():
             for axis in 'xyz':
@@ -332,8 +338,8 @@ class PipelineServiceTest(unittest.TestCase):
             self.assertIsNotNone(back[k]['world_center'])
         self.assertEqual(back['kitti-3-0']['source_stage'], 'manual'); self.assertEqual(back['kitti-3-0']['source_model'], 'manual')
         self.assertEqual(self.studio.index(self.sid).tracks()['T00001']['motion_source'], 'manual')
-        # The replaced layer was backed up again.
-        self.assertEqual(len(list((self.root / 'backups').glob(f'Scene_before_{run}_*.zip'))), 1)
+        # The replaced version was backed up again.
+        self.assertEqual(len(list((self.seq / 'backups').glob(f'*_before_{run}.zip'))), 1)
 
     def test_csv_import_checks(self):
         times = [100 + 0.1 * i for i in range(FRAMES)]
