@@ -1,13 +1,7 @@
 # CUDA + Python + PyTorch dependency layer of the AnnotationToolkit worker.
-# Built by `python tools/atk.py build` (tag annotationtoolkit-worker-deps:cu12.8-py3.11), context = repository root.
+# Built by `docker compose build` as the worker-deps service (tag annotationtoolkit-worker-deps:cu12.8-py3.11),
+# context = repository root. A prebuilt copy is on Docker Hub (PREBUILT_DEPS in tools/atk/docker.py).
 FROM nvidia/cuda:12.8.1-cudnn-devel-ubuntu22.04
-
-ARG HTTP_PROXY
-ARG HTTPS_PROXY
-ARG http_proxy
-ARG https_proxy
-ARG NO_PROXY
-ARG no_proxy
 
 ENV DEBIAN_FRONTEND=noninteractive \
     TORCH_CUDA_ARCH_LIST="8.0;8.6;9.0;10.0;12.0" \
@@ -48,10 +42,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 RUN mkdir -p /tmp/runtime-root /tmp/requirements
 
-COPY services/workers/base/vendor/openpcdet/requirements.txt /tmp/requirements/openpcdet.txt
-COPY services/workers/base/vendor/WildDet3D/requirements.txt /tmp/requirements/wilddet3d.txt
-COPY services/workers/base/vendor/WildDet3D/third_party/lingbot_depth/requirements.txt /tmp/requirements/lingbot_depth.txt
-
 RUN wget -O /tmp/Python-${PYTHON_VERSION}.tgz https://www.python.org/ftp/python/${PYTHON_VERSION}/Python-${PYTHON_VERSION}.tgz \
     && tar -xzf /tmp/Python-${PYTHON_VERSION}.tgz -C /tmp \
     && cd /tmp/Python-${PYTHON_VERSION} \
@@ -73,6 +63,10 @@ RUN /opt/venv/bin/python -m pip install \
     --index-url https://download.pytorch.org/whl/cu128
 
 RUN /opt/venv/bin/python -m pip install spconv-cu126
+
+COPY services/workers/base/vendor/openpcdet/requirements.txt /tmp/requirements/openpcdet.txt
+COPY services/workers/base/vendor/WildDet3D/requirements.txt /tmp/requirements/wilddet3d.txt
+COPY services/workers/base/vendor/WildDet3D/third_party/lingbot_depth/requirements.txt /tmp/requirements/lingbot_depth.txt
 
 RUN /opt/venv/bin/python -m pip install -r /tmp/requirements/openpcdet.txt \
     && /opt/venv/bin/python -m pip install vis4d==1.0.0 \

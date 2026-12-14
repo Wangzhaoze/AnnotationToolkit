@@ -1,17 +1,15 @@
 """Building and running the Docker services."""
 from __future__ import annotations
 
-import hashlib
 import os
-import re
 import socket
 import subprocess
 
 from .env import ROOT, setting
 
-DEPS_DOCKERFILE = ROOT / 'docker' / 'worker-deps' / 'Dockerfile'
-DEPS_TAG = 'annotationtoolkit-worker-deps:cu12.8-py3.11'
-DEPS_LABEL = 'atk.deps-hash'
+DEPS_IMAGE = 'annotationtoolkit-worker-deps:cu12.8-py3.11'  # the worker-deps service in docker-compose.yml
+# The same layer, prebuilt on Docker Hub from docker/worker-deps/Dockerfile (build --prebuilt-deps).
+PREBUILT_DEPS = 'wangzhaoze/radar-annotation-toolkit-worker-base-deps:cu12.8-cudnn-devel-ubuntu22.04-py3.11'
 PROXY_VARS = ('HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy', 'NO_PROXY', 'no_proxy')
 PORTS = (('Studio (scene)', 3400), ('Studio (editing)', 3401), ('API', 8000))
 
@@ -24,27 +22,6 @@ def compose(*args: str) -> int:
     return docker('compose', *args).returncode
 
 
-def deps_inputs() -> list:
-    """The deps Dockerfile and every file it COPYs (their content decides whether the image is current)."""
-    text = DEPS_DOCKERFILE.read_text(encoding='utf-8')
-    copies = re.findall(r'^COPY\s+(\S+)\s+\S+\s*$', text, flags=re.M)
-    return [DEPS_DOCKERFILE] + [ROOT / c for c in copies]
-
-
-COMMENT = re.compile(rb'^[ \t]*#(?![ \t]*(?:syntax|escape|check)[ \t]*=).*\n?', re.M)
-
-
-def deps_hash() -> str:
-    """Hash of the deps Dockerfile (comments ignored, parser directives kept) and the files it COPYs."""
-    digest = hashlib.sha256()
-    for path in deps_inputs():
-        data = path.read_bytes().replace(b'\r\n', b'\n')
-        if path == DEPS_DOCKERFILE:
-            data = COMMENT.sub(b'', data)
-        digest.update(path.relative_to(ROOT).as_posix().encode() + b'\0' + data + b'\0')
-    return digest.hexdigest()[:16]
-
-
 def image_label(image: str, label: str) -> str | None:
     """The label's value; '' when the image has no such label; None when the image does not exist."""
     result = docker('image', 'inspect', '--format', f'{{{{ index .Config.Labels "{label}" }}}}', image, capture=True)
@@ -54,39 +31,41 @@ def image_label(image: str, label: str) -> str | None:
     return '' if value in ('', '<no value>') else value
 
 
-def build_args() -> list[str]:
-    args = []
-    for name in PROXY_VARS:
-        if os.environ.get(name):
-            args += ['--build-arg', f'{name}={os.environ[name]}']
-    return args
-
-
-def ensure_deps(rebuild: bool = False, out=print) -> int:
-    """Make sure the worker dependency image exists: a prebuilt one (ATK_WORKER_DEPS_IMAGE) or a local build."""
-    prebuilt = setting('ATK_WORKER_DEPS_IMAGE')
-    if prebuilt:
-        if image_label(prebuilt, DEPS_LABEL) is None:
-            out(f'Pulling the prebuilt dependency image {prebuilt} ...')
-            return docker('pull', prebuilt).returncode
-        out(f'Dependency image: {prebuilt} (prebuilt, ATK_WORKER_DEPS_IMAGE)')
-        return 0
-    want = deps_hash(); have = image_label(DEPS_TAG, DEPS_LABEL)
-    if have == want and not rebuild:
-        out(f'Dependency image {DEPS_TAG} is up to date')
-        return 0
-    reason = 'not built yet' if have is None else 'rebuild requested' if rebuild and have == want else 'its inputs changed'
-    out(f'Building {DEPS_TAG} ({reason}). The first build compiles Python and CUDA packages and can take an hour.')
-    return docker('build', '-f', str(DEPS_DOCKERFILE.relative_to(ROOT)), '-t', DEPS_TAG, '--label', f'{DEPS_LABEL}={want}',
-                  *build_args(), '.').returncode
-
-
-def build(services: list[str], no_cache: bool = False, rebuild_deps: bool = False, out=print) -> int:
-    if not services or 'worker-base' in services:
-        code = ensure_deps(rebuild_deps, out)
-        if code:
+def retrying(step, retries: int, out=print) -> int:
+    """Run step() until it succeeds, at most retries + 1 times. Finished build steps are cached, so a retry
+    repeats only the step that failed (for machines where compilers crash at random, e.g. unstable CPUs)."""
+    for attempt in range(retries + 1):
+        code = step()
+        if code == 0 or attempt == retries:
             return code
-    return compose('build', *(['--no-cache'] if no_cache else []), *services)
+        out(f'Build failed (exit {code}); retry {attempt + 1} of {retries}, finished steps are cached ...')
+    return code
+
+
+def build_retries(value: int | None = None) -> int:
+    return value if value is not None else int(setting('ATK_BUILD_RETRIES', '0') or 0)
+
+
+def build(services: list[str], no_cache: bool = False, prebuilt_deps: bool = False, out=print,
+          retries: int | None = None) -> int:
+    """docker compose build (worker-deps first, then the worker on top of it), retried on failure."""
+    retries = build_retries(retries)
+    if prebuilt_deps:
+        os.environ['ATK_WORKER_DEPS'] = f'docker-image://{PREBUILT_DEPS}'
+        services = services or [s for s in compose_services() if s != 'worker-deps']
+        out(f'Using the prebuilt dependency layer {PREBUILT_DEPS}')
+    first = [True]
+
+    def step() -> int:  # --no-cache only on the first attempt, otherwise a retry would start from scratch
+        args = ['--no-cache'] if no_cache and first[0] else []
+        first[0] = False
+        return compose('build', *args, *services)
+    return retrying(step, retries, out)
+
+
+def compose_services() -> list[str]:
+    result = docker('compose', 'config', '--services', capture=True)
+    return result.stdout.split() if result.returncode == 0 else []
 
 
 def lan_addresses() -> list[str]:

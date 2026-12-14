@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from . import assets as A
-from .docker import DEPS_TAG, image_label
+from .docker import DEPS_IMAGE, PREBUILT_DEPS, image_label
 from .env import ENV_FILE, ROOT, assets_root, read_env, setting
 
 
@@ -36,10 +36,11 @@ def checks(gpu_test: bool = False):
     yield ('ok' if code == 0 else 'fail', 'NVIDIA GPU: ' + (out.splitlines()[0] if code == 0 and out else 'not found'),
            'install the NVIDIA driver (the worker needs a CUDA GPU)')
     if gpu_test:
-        if image_label(DEPS_TAG, 'atk.deps-hash') is None:
+        image = next((i for i in (DEPS_IMAGE, PREBUILT_DEPS) if image_label(i, 'none') is not None), None)
+        if image is None:
             yield ('warn', 'GPU inside Docker: not tested (build first)', 'python tools/atk.py build, then doctor --gpu')
         else:
-            code, out = _run('docker', 'run', '--rm', '--gpus', 'all', DEPS_TAG, 'nvidia-smi', '-L', timeout=180)
+            code, out = _run('docker', 'run', '--rm', '--gpus', 'all', image, 'nvidia-smi', '-L', timeout=180)
             yield ('ok' if code == 0 else 'fail', 'GPU inside Docker', 'enable GPU support in Docker (WSL2 backend / NVIDIA Container Toolkit)')
 
     if not shutil.which('hf'):

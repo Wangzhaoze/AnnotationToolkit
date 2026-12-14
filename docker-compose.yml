@@ -1,4 +1,8 @@
-# AnnotationToolkit. Set up with:  python tools/atk.py init / assets pull / build / up
+# AnnotationToolkit.
+#   docker compose build     builds everything from source: worker-deps (CUDA, Python 3.11, PyTorch; about an hour
+#                            the first time, cached afterwards), then worker-base on top of it, api and the studio
+#   docker compose up -d     starts api, worker-base, studio (:3400) and studio-edit (:3401)
+# (python tools/atk.py build / up do the same and add retries and the LAN addresses.)
 #
 # Host paths come from .env (written by `atk init`); without one everything stays inside ./local.
 #   RADELFT_ANNOTATION_ROOT  annotation project folder, mounted at /annotation-v1 (open that path in the Studio):
@@ -16,6 +20,19 @@ x-build-proxy-args: &build_proxy_args
   no_proxy: ${no_proxy:-}
 
 services:
+  # Build-only service: the CUDA/Python dependency layer the worker image is built FROM. `docker compose build`
+  # builds it before worker-base; it never runs (replicas: 0). To skip building it and use the prebuilt copy
+  # on Docker Hub instead, set in .env:
+  #   ATK_WORKER_DEPS=docker-image://wangzhaoze/radar-annotation-toolkit-worker-base-deps:cu12.8-cudnn-devel-ubuntu22.04-py3.11
+  worker-deps:
+    image: annotationtoolkit-worker-deps:cu12.8-py3.11
+    build:
+      context: .
+      dockerfile: docker/worker-deps/Dockerfile
+      args: *build_proxy_args
+    deploy:
+      replicas: 0
+
   # Annotation Studio runs on two ports by default, one per monitor: :3400 shows the
   # scene (3D / BEV / camera), :3401 the editing panels. Both stay in sync through the API.
   # Both ports listen on every interface; nginx fills $host with the address the browser used (localhost or LAN IP).
@@ -103,11 +120,11 @@ services:
     build:
       context: .
       dockerfile: services/workers/base/Dockerfile
-      args:
-        <<: *build_proxy_args
-        # CUDA/Python dependency layer: built by `atk build` from docker/worker-deps/Dockerfile,
-        # or any prebuilt image of it (ATK_WORKER_DEPS_IMAGE in .env)
-        WORKER_DEPS_IMAGE: ${ATK_WORKER_DEPS_IMAGE:-annotationtoolkit-worker-deps:cu12.8-py3.11}
+      args: *build_proxy_args
+      additional_contexts:
+        # `FROM worker-deps` in the worker Dockerfile: the worker-deps service above (built first),
+        # or a prebuilt image when ATK_WORKER_DEPS=docker-image://<image> is set
+        worker-deps: ${ATK_WORKER_DEPS:-service:worker-deps}
     environment:
       WORKER_HOST: 0.0.0.0
       WORKER_PORT: 8010

@@ -50,15 +50,31 @@ python tools/atk.py init --projects-root D:/Datasets/RaDelft/annotation_v1 --dat
                           --bucket wangzhaoze/AnnotationToolkit_Assets
 python tools/atk.py doctor                  # checks Docker, GPU, hf login, .env, assets, disk space
 python tools/atk.py assets pull             # groups from ATK_ASSET_GROUPS (default lidar); -g all for everything
-python tools/atk.py build                   # worker dependency image first (long the first time), then all images
+python tools/atk.py build                   # = docker compose build: worker dependency layer first (about an hour), then all images
 python tools/atk.py up                      # prints the local and LAN addresses
 ```
 
 `init` writes `.env` (local paths and settings, never committed; template `.env.example`). Without it,
-compose keeps everything inside `./local/`. `build` compiles `docker/worker-deps` (CUDA, Python, PyTorch)
-once and rebuilds it only when its Dockerfile or the requirement files change; set
-`ATK_WORKER_DEPS_IMAGE` to use a prebuilt image instead. `python tools/atk.py down` / `logs` stop the
-services and follow their logs; plain `docker compose ...` works as well.
+compose keeps everything inside `./local/`.
+
+The images are built from source with plain Docker Compose (`python tools/atk.py build` runs the same command and
+can retry it):
+
+```bash
+docker builder prune -af          # optional: forget all cached build steps, to build truly from scratch
+docker compose build --no-cache   # worker-deps, then worker-base on top of it, api, studio, studio-edit
+docker compose up -d
+```
+
+`worker-deps` (`docker/worker-deps/Dockerfile`: CUDA 12.8, Python 3.11, PyTorch, spconv and the vendored projects'
+requirements) is a build-only service: compose builds it before `worker-base`, whose Dockerfile starts
+`FROM worker-deps`, and never starts it. The first build takes about an hour; afterwards cached steps are reused.
+To use the prebuilt copy on Docker Hub instead, set
+`ATK_WORKER_DEPS=docker-image://wangzhaoze/radar-annotation-toolkit-worker-base-deps:cu12.8-cudnn-devel-ubuntu22.04-py3.11`
+in `.env` (or `python tools/atk.py build --prebuilt-deps`) and build the other services
+(`docker compose build worker-base api studio studio-edit`). On machines where compilers crash at random,
+`python tools/atk.py build --retries 3` (or `ATK_BUILD_RETRIES`) repeats a failed build; finished steps are cached.
+`python tools/atk.py down` / `logs` stop the services and follow their logs.
 
 ### 1.3 Repository Layout
 

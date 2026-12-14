@@ -48,16 +48,28 @@ class EnvTest(unittest.TestCase):
 
 
 class DockerTest(unittest.TestCase):
-    def test_deps_inputs_exist_and_hash_is_stable(self):
-        inputs = docker.deps_inputs()
-        self.assertGreaterEqual(len(inputs), 4)
-        self.assertTrue(all(p.is_file() for p in inputs), inputs)
-        self.assertEqual(docker.deps_hash(), docker.deps_hash())
-        self.assertEqual(len(docker.deps_hash()), 16)
+    def test_compose_builds_the_deps_layer(self):
+        compose = (docker.ROOT / 'docker-compose.yml').read_text(encoding='utf-8')
+        self.assertIn('worker-deps:\n    image: ' + docker.DEPS_IMAGE, compose)
+        self.assertIn('dockerfile: docker/worker-deps/Dockerfile', compose)
+        self.assertIn('worker-deps: ${ATK_WORKER_DEPS:-service:worker-deps}', compose)
+        worker = (docker.ROOT / 'services/workers/base/Dockerfile').read_text(encoding='utf-8')
+        self.assertIn('\nFROM worker-deps\n', worker)
 
-    def test_deps_hash_ignores_comments(self):
-        text = b'# syntax=docker/dockerfile:1\n# a comment\nFROM x\n  # indented\nRUN echo 1 # not a comment line\n'
-        self.assertEqual(docker.COMMENT.sub(b'', text), b'# syntax=docker/dockerfile:1\nFROM x\nRUN echo 1 # not a comment line\n')
+    def test_deps_inputs_exist(self):
+        import re
+        text = (docker.ROOT / 'docker/worker-deps/Dockerfile').read_text(encoding='utf-8')
+        sources = re.findall(r'^COPY\s+(\S+)\s+\S+\s*$', text, flags=re.M)
+        self.assertEqual(len(sources), 3)
+        self.assertTrue(all((docker.ROOT / s).is_file() for s in sources), sources)
+
+    def test_retrying(self):
+        calls = []
+        def step():
+            calls.append(1); return 0 if len(calls) == 3 else 1
+        self.assertEqual(docker.retrying(step, 5, out=lambda *_: None), 0); self.assertEqual(len(calls), 3)
+        calls.clear()
+        self.assertEqual(docker.retrying(lambda: calls.append(1) or 2, 1, out=lambda *_: None), 2); self.assertEqual(len(calls), 2)
 
 
 if __name__ == '__main__':

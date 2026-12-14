@@ -1,8 +1,8 @@
 # Worker image: our worker code + vendored OpenPCDet / WildDet3D on top of the CUDA dependency layer
 # (docker/worker-deps). CUDA extensions are compiled here; model weights are mounted at runtime
 # from assets/checkpoints (python tools/atk.py assets pull).
-ARG WORKER_DEPS_IMAGE=annotationtoolkit-worker-deps:cu12.8-py3.11
-FROM ${WORKER_DEPS_IMAGE}
+# Build with `docker compose build worker-base`: compose supplies `worker-deps` (additional_contexts).
+FROM worker-deps
 
 ARG HTTP_PROXY
 ARG HTTPS_PROXY

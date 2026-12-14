@@ -40,7 +40,7 @@ INIT_KEYS = (('projects_root', 'RADELFT_ANNOTATION_ROOT', 'annotation project fo
              ('assets_root', 'ATK_ASSETS_ROOT', 'where model weights are downloaded (default ./assets)'),
              ('groups', 'ATK_ASSET_GROUPS', 'asset groups to pull by default, e.g. lidar,camera'),
              ('bucket', 'ATK_ASSET_BUCKET', 'Hugging Face bucket with the weights, <user>/AnnotationToolkit_Assets'),
-             ('deps_image', 'ATK_WORKER_DEPS_IMAGE', 'prebuilt worker dependency image instead of a local build'))
+             ('worker_deps', 'ATK_WORKER_DEPS', 'docker-image://<image> to use a prebuilt worker dependency layer'))
 
 
 def _init(args) -> int:
@@ -62,9 +62,12 @@ def parser() -> argparse.ArgumentParser:
     c = sub.add_parser('init', help='create or update .env (local paths and settings; never committed)')
     for name, key, text in INIT_KEYS:
         c.add_argument('--' + name.replace('_', '-'), dest=name, help=f'{text} [{key}]')
-    c = sub.add_parser('build', help='build the Docker images (worker dependency layer first)')
+    c = sub.add_parser('build', help='docker compose build (worker dependency layer first), with retries')
     c.add_argument('services', nargs='*'); c.add_argument('--no-cache', action='store_true')
-    c.add_argument('--rebuild-deps', action='store_true', help='rebuild the worker dependency image even if it is current')
+    c.add_argument('--prebuilt-deps', action='store_true',
+                   help='use the prebuilt worker dependency layer from Docker Hub instead of building it (about an hour)')
+    c.add_argument('--retries', type=int, default=None,
+                   help='retry a failed build this many times (default ATK_BUILD_RETRIES, else 0); finished steps are cached')
     c = sub.add_parser('up', help='start the services and print the addresses'); c.add_argument('services', nargs='*')
     c = sub.add_parser('down', help='stop the services')
     c = sub.add_parser('logs', help='follow the service logs'); c.add_argument('services', nargs='*')
@@ -106,7 +109,7 @@ def main(argv=None) -> int:
         if args.cmd == 'init':
             return _init(args)
         if args.cmd == 'build':
-            return D.build(args.services, args.no_cache, args.rebuild_deps)
+            return D.build(args.services, args.no_cache, args.prebuilt_deps, retries=args.retries)
         if args.cmd == 'up':
             return D.up(args.services)
         if args.cmd == 'down':
