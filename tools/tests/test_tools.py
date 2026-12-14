@@ -52,7 +52,8 @@ class DockerTest(unittest.TestCase):
         compose = (docker.ROOT / 'docker-compose.yml').read_text(encoding='utf-8')
         self.assertIn('worker-deps:\n    image: ' + docker.DEPS_IMAGE, compose)
         self.assertIn('dockerfile: docker/worker-deps/Dockerfile', compose)
-        self.assertIn('worker-deps: ${ATK_WORKER_DEPS:-service:worker-deps}', compose)
+        self.assertIn('worker-deps: ${ATK_WORKER_DEPS:-docker-image://' + docker.PREBUILT_DEPS + '}', compose)
+        self.assertIn('profiles: [deps]', compose)
         worker = (docker.ROOT / 'services/workers/base/Dockerfile').read_text(encoding='utf-8')
         self.assertIn('\nFROM worker-deps\n', worker)
 

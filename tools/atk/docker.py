@@ -8,7 +8,7 @@ import subprocess
 from .env import ROOT, setting
 
 DEPS_IMAGE = 'annotationtoolkit-worker-deps:cu12.8-py3.11'  # the worker-deps service in docker-compose.yml
-# The same layer, prebuilt on Docker Hub from docker/worker-deps/Dockerfile (build --prebuilt-deps).
+# The same layer prebuilt on Docker Hub from docker/worker-deps/Dockerfile: the worker's default base.
 PREBUILT_DEPS = 'wangzhaoze/radar-annotation-toolkit-worker-base-deps:cu12.8-cudnn-devel-ubuntu22.04-py3.11'
 PROXY_VARS = ('HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy', 'NO_PROXY', 'no_proxy')
 PORTS = (('Studio (scene)', 3400), ('Studio (editing)', 3401), ('API', 8000))
@@ -46,20 +46,20 @@ def build_retries(value: int | None = None) -> int:
     return value if value is not None else int(setting('ATK_BUILD_RETRIES', '0') or 0)
 
 
-def build(services: list[str], no_cache: bool = False, prebuilt_deps: bool = False, out=print,
+def build(services: list[str], no_cache: bool = False, local_deps: bool = False, out=print,
           retries: int | None = None) -> int:
-    """docker compose build (worker-deps first, then the worker on top of it), retried on failure."""
+    """docker compose build, retried on failure. The worker is built on the prebuilt dependency layer unless
+    local_deps (or ATK_WORKER_DEPS=service:worker-deps): then compose builds worker-deps from source first."""
     retries = build_retries(retries)
-    if prebuilt_deps:
-        os.environ['ATK_WORKER_DEPS'] = f'docker-image://{PREBUILT_DEPS}'
-        services = services or [s for s in compose_services() if s != 'worker-deps']
-        out(f'Using the prebuilt dependency layer {PREBUILT_DEPS}')
+    if local_deps:
+        os.environ['ATK_WORKER_DEPS'] = 'service:worker-deps'
+    profile = ['--profile', 'deps'] if setting('ATK_WORKER_DEPS', '').startswith('service:') else []
     first = [True]
 
     def step() -> int:  # --no-cache only on the first attempt, otherwise a retry would start from scratch
         args = ['--no-cache'] if no_cache and first[0] else []
         first[0] = False
-        return compose('build', *args, *services)
+        return compose(*profile, 'build', *args, *services)
     return retrying(step, retries, out)
 
 

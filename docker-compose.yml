@@ -1,6 +1,6 @@
 # AnnotationToolkit.
-#   docker compose build     builds everything from source: worker-deps (CUDA, Python 3.11, PyTorch; about an hour
-#                            the first time, cached afterwards), then worker-base on top of it, api and the studio
+#   docker compose build     builds api, worker-base, studio and studio-edit; the worker is built on the prebuilt
+#                            CUDA/Python/PyTorch dependency layer (Docker Hub, see worker-deps below)
 #   docker compose up -d     starts api, worker-base, studio (:3400) and studio-edit (:3401)
 # (python tools/atk.py build / up do the same and add retries and the LAN addresses.)
 #
@@ -20,18 +20,18 @@ x-build-proxy-args: &build_proxy_args
   no_proxy: ${no_proxy:-}
 
 services:
-  # Build-only service: the CUDA/Python dependency layer the worker image is built FROM. `docker compose build`
-  # builds it before worker-base; it never runs (replicas: 0). To skip building it and use the prebuilt copy
-  # on Docker Hub instead, set in .env:
-  #   ATK_WORKER_DEPS=docker-image://wangzhaoze/radar-annotation-toolkit-worker-base-deps:cu12.8-cudnn-devel-ubuntu22.04-py3.11
+  # The CUDA/Python dependency layer the worker image is built FROM (`FROM worker-deps`). By default the
+  # prebuilt image (ATK_WORKER_DEPS below, on Docker Hub, built from docker/worker-deps/Dockerfile) is used.
+  # To build it from source instead (about an hour), build-only, never started:
+  #   ATK_WORKER_DEPS=service:worker-deps docker compose --profile deps build
+  # (or put ATK_WORKER_DEPS=service:worker-deps in .env, or: python tools/atk.py build --local-deps)
   worker-deps:
     image: annotationtoolkit-worker-deps:cu12.8-py3.11
+    profiles: [deps]
     build:
       context: .
       dockerfile: docker/worker-deps/Dockerfile
       args: *build_proxy_args
-    deploy:
-      replicas: 0
 
   # Annotation Studio runs on two ports by default, one per monitor: :3400 shows the
   # scene (3D / BEV / camera), :3401 the editing panels. Both stay in sync through the API.
@@ -122,9 +122,9 @@ services:
       dockerfile: services/workers/base/Dockerfile
       args: *build_proxy_args
       additional_contexts:
-        # `FROM worker-deps` in the worker Dockerfile: the worker-deps service above (built first),
-        # or a prebuilt image when ATK_WORKER_DEPS=docker-image://<image> is set
-        worker-deps: ${ATK_WORKER_DEPS:-service:worker-deps}
+        # `FROM worker-deps` in the worker Dockerfile: the prebuilt dependency image, or the worker-deps
+        # service above when ATK_WORKER_DEPS=service:worker-deps
+        worker-deps: ${ATK_WORKER_DEPS:-docker-image://wangzhaoze/radar-annotation-toolkit-worker-base-deps:cu12.8-cudnn-devel-ubuntu22.04-py3.11}
     environment:
       WORKER_HOST: 0.0.0.0
       WORKER_PORT: 8010

@@ -1,6 +1,7 @@
 # CUDA + Python + PyTorch dependency layer of the AnnotationToolkit worker.
-# Built by `docker compose build` as the worker-deps service (tag annotationtoolkit-worker-deps:cu12.8-py3.11),
-# context = repository root. A prebuilt copy is on Docker Hub (PREBUILT_DEPS in tools/atk/docker.py).
+# Prebuilt on Docker Hub (the default base of the worker, PREBUILT_DEPS in tools/atk/docker.py). Build it from
+# source with `ATK_WORKER_DEPS=service:worker-deps docker compose --profile deps build` (or atk build --local-deps);
+# tag annotationtoolkit-worker-deps:cu12.8-py3.11, context = repository root.
 FROM nvidia/cuda:12.8.1-cudnn-devel-ubuntu22.04
 
 ENV DEBIAN_FRONTEND=noninteractive \
