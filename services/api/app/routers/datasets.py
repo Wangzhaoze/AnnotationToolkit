@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 # @Time    : 2026-04-15
 # @Author  : Zhaoze Wang
-# @Site    : https://github.com/Wangzhaoze/RadarAnnotationToolkit
+# @Site    : https://github.com/Wangzhaoze/AnnotationToolkit
 # @File    : services/api/app/routers/datasets.py
 # @IDE     : vscode
 
@@ -31,7 +31,7 @@ from app.models import (
 from app.utils import float_heatmap_to_png_bytes, radelft_radar_semantic_to_png_bytes
 
 router = APIRouter(tags=["datasets"])
-logger = logging.getLogger("radar-annotation-toolkit.api.datasets")
+logger = logging.getLogger("annotationtoolkit.api.datasets")
 IMAGE_PREVIEW_EXTENSIONS = {".bmp", ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp"}
 
 

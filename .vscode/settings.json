@@ -44,12 +44,13 @@
       "template": [
         "@Time    : <<dateformat('YYYY-MM-DD')>>",
         "@Author  : Zhaoze Wang",
-        "@Site    : https://github.com/Wangzhaoze/RadarAnnotationToolkit",
+        "@Site    : https://github.com/Wangzhaoze/AnnotationToolkit",
         "@File    : <<filerelativepath>>",
         "@IDE     : vscode"
       ]
     }
   ],
   "python-envs.defaultEnvManager": "ms-python.python:conda",
-  "python-envs.defaultPackageManager": "ms-python.python:conda"
+  "python-envs.defaultPackageManager": "ms-python.python:conda",
+  "python.terminal.useEnvFile": true
 }

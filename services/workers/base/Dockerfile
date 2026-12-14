@@ -1,4 +1,8 @@
-FROM wangzhaoze/radar-annotation-toolkit-worker-base-deps:cu12.8-cudnn-devel-ubuntu22.04-py3.11
+# Worker image: our worker code + vendored OpenPCDet / WildDet3D on top of the CUDA dependency layer
+# (docker/worker-deps). CUDA extensions are compiled here; model weights are mounted at runtime
+# from assets/checkpoints (python tools/atk.py assets pull).
+ARG WORKER_DEPS_IMAGE=annotationtoolkit-worker-deps:cu12.8-py3.11
+FROM ${WORKER_DEPS_IMAGE}
 
 ARG HTTP_PROXY
 ARG HTTPS_PROXY
@@ -9,26 +13,23 @@ ARG no_proxy
 
 ENV WORKER_SOURCE_ROOT=/workspace/services/workers/base \
     WORKER_CKPT_ROOT=/workspace/services/workers/base/ckpts \
-    OPENPCDET_SOURCE_ROOT=/workspace/services/workers/base/openpcdet \
+    OPENPCDET_SOURCE_ROOT=/workspace/services/workers/base/vendor/openpcdet \
     OPENPCDET_CKPT_ROOT=/workspace/services/workers/base/ckpts/openpcdet \
-    WILDDET3D_SOURCE_ROOT=/workspace/services/workers/base/WildDet3D \
+    WILDDET3D_SOURCE_ROOT=/workspace/services/workers/base/vendor/WildDet3D \
     WILDDET3D_CKPT_ROOT=/workspace/services/workers/base/ckpts/wilddet3d \
     YOLO_SOURCE_ROOT=/workspace/services/workers/base/yolo \
     YOLO_CKPT_ROOT=/workspace/services/workers/base/ckpts/yolo \
     DATASET_PLUGIN_ROOT=/workspace/services/datasets \
-    PYTHONPATH=/workspace/services:/workspace/services/workers/base:/workspace/services/workers/base/openpcdet
+    PYTHONPATH=/workspace/services:/workspace/services/workers/base:/workspace/services/workers/base/vendor:/workspace/services/workers/base/vendor/openpcdet
 
-WORKDIR /workspace/services/workers/base/openpcdet
+WORKDIR /workspace/services/workers/base/vendor/openpcdet
 
-RUN mkdir -p \
-    /tmp/runtime-root \
-    /workspace/services/workers/base/ckpts/openpcdet \
-    /workspace/services/workers/base/ckpts/wilddet3d \
-    /workspace/services/workers/base/ckpts/yolo
+RUN mkdir -p /tmp/runtime-root /workspace/services/workers/base/ckpts
 
 COPY services/workers/base /workspace/services/workers/base
 COPY services/datasets /workspace/services/datasets
 
+# Compile OpenPCDet's CUDA ops in place (pcdet/ops/**/*.so are build outputs, never committed)
 RUN /opt/venv/bin/python setup.py develop
 
 EXPOSE 8010

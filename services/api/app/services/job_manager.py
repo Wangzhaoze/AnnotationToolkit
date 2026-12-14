@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 # @Time    : 2026-04-15
 # @Author  : Zhaoze Wang
-# @Site    : https://github.com/Wangzhaoze/RadarAnnotationToolkit
+# @Site    : https://github.com/Wangzhaoze/AnnotationToolkit
 # @File    : services/api/app/services/job_manager.py
 # @IDE     : vscode
 
@@ -28,7 +28,7 @@ from app.models import AutoLabelModelCatalog, AutoLabelRequest, BBox2D, Box2DAnn
 from app.services.annotation_store import AnnotationStore
 from app.services.dataset_registry import DatasetRegistry
 
-logger = logging.getLogger("radar-annotation-toolkit.jobs")
+logger = logging.getLogger("annotationtoolkit.jobs")
 
 YOLO_TASK_2D_DETECTION = "2D Object Detection"
 YOLO_TASK_2D_SEGMENTATION = "2D Semantic Segmentation"

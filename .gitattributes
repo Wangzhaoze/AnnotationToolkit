@@ -1,0 +1,9 @@
+# Text files are stored with LF; shell scripts and Dockerfiles must stay LF to run in the containers.
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.png binary
+*.jpg binary
+*.gz binary
+*.ttf binary
+*.tiff binary

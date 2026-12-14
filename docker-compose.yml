@@ -1,3 +1,12 @@
+# AnnotationToolkit. Set up with:  python tools/atk.py init / assets pull / build / up
+#
+# Host paths come from .env (written by `atk init`); without one everything stays inside ./local.
+#   RADELFT_ANNOTATION_ROOT  annotation project folder, mounted at /annotation-v1 (open that path in the Studio):
+#                            scenes/ (versions, odometry, history), cache/, runtime/. Never committed.
+#   ATK_ASSETS_ROOT         model weights (assets/manifest.json), mounted read-only into the worker
+#   RADELFT_DATASET_ROOT, RORAD_DATASET_ROOT   raw datasets (read-only)
+name: annotationtoolkit
+
 x-build-proxy-args: &build_proxy_args
   HTTP_PROXY: ${HTTP_PROXY:-}
   HTTPS_PROXY: ${HTTPS_PROXY:-}
@@ -6,9 +15,6 @@ x-build-proxy-args: &build_proxy_args
   NO_PROXY: ${NO_PROXY:-}
   no_proxy: ${no_proxy:-}
 
-# The annotation project folder (RADELFT_ANNOTATION_ROOT, default D:/Datasets/RaDelft/annotation_v1) holds
-# everything: scenes/ (annotation versions, odometry, history), cache/, checkpoints/ and runtime/.
-# It is mounted at /annotation-v1; open that path as the project in the Studio.
 services:
   # Annotation Studio runs on two ports by default, one per monitor: :3400 shows the
   # scene (3D / BEV / camera), :3401 the editing panels. Both stay in sync through the API.
@@ -84,31 +90,27 @@ services:
     depends_on:
       - worker-base
     volumes:
-      - ${TOOLBOX_STATE_ROOT:-${RADELFT_ANNOTATION_ROOT:-D:/Datasets/RaDelft/annotation_v1}/runtime}:/workspace/storage
-      - ${RADELFT_ANNOTATION_ROOT:-D:/Datasets/RaDelft/annotation_v1}:/annotation-v1
-      - ${RADELFT_ANNOTATION_ROOT:-D:/Datasets/RaDelft/annotation_v1}/calibration:/workspace/services/datasets/radelft/calibration:ro
-      - C:/:/hostfs/c
-      - D:/:/hostfs/d
-      - ${RADELFT_DATASET_ROOT:-D:/Datasets/RaDelft}:/workspace-data/radelft:ro
-      - ${RORAD_DATASET_ROOT:-D:/Datasets/RoRad}:/workspace-data/rorad:ro
+      - ${TOOLBOX_STATE_ROOT:-${RADELFT_ANNOTATION_ROOT:-./local/projects/radelft}/runtime}:/workspace/storage
+      - ${RADELFT_ANNOTATION_ROOT:-./local/projects/radelft}:/annotation-v1
+      - ${RADELFT_CALIBRATION_ROOT:-./services/datasets/radelft/calibration}:/workspace/services/datasets/radelft/calibration:ro
+      # Folder browser in the Studio ("open project"); on Linux set both to /
+      - ${HOSTFS_C:-C:/}:/hostfs/c
+      - ${HOSTFS_D:-D:/}:/hostfs/d
+      - ${RADELFT_DATASET_ROOT:-./local/datasets/radelft}:/workspace-data/radelft:ro
+      - ${RORAD_DATASET_ROOT:-./local/datasets/rorad}:/workspace-data/rorad:ro
 
   worker-base:
     build:
       context: .
       dockerfile: services/workers/base/Dockerfile
-      args: *build_proxy_args
+      args:
+        <<: *build_proxy_args
+        # CUDA/Python dependency layer: built by `atk build` from docker/worker-deps/Dockerfile,
+        # or any prebuilt image of it (ATK_WORKER_DEPS_IMAGE in .env)
+        WORKER_DEPS_IMAGE: ${ATK_WORKER_DEPS_IMAGE:-annotationtoolkit-worker-deps:cu12.8-py3.11}
     environment:
       WORKER_HOST: 0.0.0.0
       WORKER_PORT: 8010
-      WORKER_SOURCE_ROOT: /workspace/services/workers/base
-      WORKER_CKPT_ROOT: /workspace/services/workers/base/ckpts
-      OPENPCDET_SOURCE_ROOT: /workspace/services/workers/base/openpcdet
-      OPENPCDET_CKPT_ROOT: /workspace/services/workers/base/ckpts/openpcdet
-      WILDDET3D_SOURCE_ROOT: /workspace/services/workers/base/WildDet3D
-      WILDDET3D_CKPT_ROOT: /workspace/services/workers/base/ckpts/wilddet3d
-      YOLO_SOURCE_ROOT: /workspace/services/workers/base/yolo
-      YOLO_CKPT_ROOT: /workspace/services/workers/base/ckpts/yolo
-      DATASET_PLUGIN_ROOT: /workspace/services/datasets
       DEFAULT_MODEL_PROFILE_ID: pv_rcnn_kitti
       HTTP_PROXY: ${HTTP_PROXY:-}
       HTTPS_PROXY: ${HTTPS_PROXY:-}
@@ -121,11 +123,11 @@ services:
     ports:
       - "8010:8010"
     volumes:
-      - ${WORKER_CKPT_ROOT:-${RADELFT_ANNOTATION_ROOT:-D:/Datasets/RaDelft/annotation_v1}/checkpoints}:/workspace/services/workers/base/ckpts:ro
-      - ${RADELFT_ANNOTATION_ROOT:-D:/Datasets/RaDelft/annotation_v1}/cache:/annotation-v1/cache:ro
-      - ${RADELFT_ANNOTATION_ROOT:-D:/Datasets/RaDelft/annotation_v1}/calibration:/workspace/services/datasets/radelft/calibration:ro
-      - ${RADELFT_DATASET_ROOT:-D:/Datasets/RaDelft}:/workspace-data/radelft:ro
-      - ${RORAD_DATASET_ROOT:-D:/Datasets/RoRad}:/workspace-data/rorad:ro
+      - ${ATK_ASSETS_ROOT:-./assets}/checkpoints:/workspace/services/workers/base/ckpts:ro
+      - ${RADELFT_ANNOTATION_ROOT:-./local/projects/radelft}/cache:/annotation-v1/cache:ro
+      - ${RADELFT_CALIBRATION_ROOT:-./services/datasets/radelft/calibration}:/workspace/services/datasets/radelft/calibration:ro
+      - ${RADELFT_DATASET_ROOT:-./local/datasets/radelft}:/workspace-data/radelft:ro
+      - ${RORAD_DATASET_ROOT:-./local/datasets/rorad}:/workspace-data/rorad:ro
 
 volumes:
   studio_node_modules:

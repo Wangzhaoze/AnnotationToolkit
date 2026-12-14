@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 # @Time    : 2026-04-18
 # @Author  : Zhaoze Wang
-# @Site    : https://github.com/Wangzhaoze/RadarAnnotationToolkit
+# @Site    : https://github.com/Wangzhaoze/AnnotationToolkit
 # @File    : services/workers/base/yolo/infer.py
 # @IDE     : vscode
 

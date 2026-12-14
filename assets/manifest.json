@@ -1,0 +1,112 @@
+{
+  "version": 1,
+  "bucket": "hf://buckets/wangzhaoze/AnnotationToolkit_Assets",
+  "assets": [
+    {
+      "path": "checkpoints/yolo/sam3.pt",
+      "group": "camera",
+      "size": 3450062241,
+      "sha256": "9999e2341ceef5e136daa386eecb55cb414446a00ac2b55eb2dfd2f7c3cf8c9e",
+      "origin": "Meta SAM 3, https://huggingface.co/facebook/sam3",
+      "license": "SAM License",
+      "fallback": {
+        "type": "hf",
+        "repo": "facebook/sam3",
+        "file": "sam3.pt"
+      }
+    },
+    {
+      "path": "checkpoints/yolo/yolo26l-seg.pt",
+      "group": "camera",
+      "size": 63700037,
+      "sha256": "636024306410afa1732692322fba57d22ea2b1c2f07613fcee131a93d7dd380c",
+      "origin": "Ultralytics YOLO26, https://github.com/ultralytics/ultralytics",
+      "license": "AGPL-3.0"
+    },
+    {
+      "path": "checkpoints/yolo/yolo26l.pt",
+      "group": "camera",
+      "size": 53211173,
+      "sha256": "9fe3c544f2b19bebad7ea41e76d7ad3d88b7c2f10d11d24430c5311f6b32db26",
+      "origin": "Ultralytics YOLO26, https://github.com/ultralytics/ultralytics",
+      "license": "AGPL-3.0"
+    },
+    {
+      "path": "checkpoints/openpcdet/centerpoint_nuscenes.pth",
+      "group": "lidar",
+      "size": 24151945,
+      "sha256": "955a3e38868b81f6ae74f09f84a774ef002d03484c6a8e1194b147069c0a6c2a",
+      "origin": "OpenPCDet model zoo, https://github.com/open-mmlab/OpenPCDet",
+      "license": "Apache-2.0"
+    },
+    {
+      "path": "checkpoints/openpcdet/pointpillar_kitti.pth",
+      "group": "lidar",
+      "size": 19383576,
+      "sha256": "4c83fc0fa02575b9b3e9dec676f698e7a70bb5a795e89f91df8a96b916fa19e2",
+      "origin": "OpenPCDet model zoo, https://github.com/open-mmlab/OpenPCDet",
+      "license": "Apache-2.0"
+    },
+    {
+      "path": "checkpoints/openpcdet/pointpillar_multihead_nuscenes.pth",
+      "group": "lidar",
+      "size": 24429928,
+      "sha256": "0d241edcfc089a1d1901c2747ea9cb8cb3eec80c9e86a551727ac526e063e77d",
+      "origin": "OpenPCDet model zoo, https://github.com/open-mmlab/OpenPCDet",
+      "license": "Apache-2.0"
+    },
+    {
+      "path": "checkpoints/openpcdet/pv_rcnn_kitti.pth",
+      "group": "lidar",
+      "size": 52574589,
+      "sha256": "08552932026855bcc10f66dbc45409f139d3208fd0095c2aab1f459f055fe463",
+      "origin": "OpenPCDet model zoo, https://github.com/open-mmlab/OpenPCDet",
+      "license": "Apache-2.0"
+    },
+    {
+      "path": "checkpoints/openpcdet/second_kitti.pth",
+      "group": "lidar",
+      "size": 21355695,
+      "sha256": "33e337b9ad2c2efad974f4827045551ffad272c7df3de8d44bee174f7e2d5136",
+      "origin": "OpenPCDet model zoo, https://github.com/open-mmlab/OpenPCDet",
+      "license": "Apache-2.0"
+    },
+    {
+      "path": "checkpoints/openpcdet/voxelnext_nuscenes.pth",
+      "group": "lidar",
+      "size": 32157961,
+      "sha256": "9409dd8c13c8c8ca546c8c5af024856d03029e2def8d5fc0fa3bfe4477e7d88b",
+      "origin": "OpenPCDet model zoo, https://github.com/open-mmlab/OpenPCDet",
+      "license": "Apache-2.0"
+    },
+    {
+      "path": "checkpoints/pointnet/pointnet-inview-0.52077-0018.pth",
+      "group": "pointnet",
+      "size": 14195418,
+      "sha256": "214b9ef4ed62980cbc4d394a81ae80abb6b5db8347c4e82063d70ae5a0651f4b",
+      "origin": "trained for this project (in-view point classifier)",
+      "license": "internal"
+    },
+    {
+      "path": "checkpoints/pointnet/pointnet2-inview-0.55884-0001.pth",
+      "group": "pointnet",
+      "size": 3934782,
+      "sha256": "55daddda233e91661e2b2e77a32d81100158ae796af9273ae4b075cacbe009b6",
+      "origin": "trained for this project (in-view point classifier)",
+      "license": "internal"
+    },
+    {
+      "path": "checkpoints/wilddet3d/wilddet3d_alldata_all_prompt_v1.0.pt",
+      "group": "wilddet3d",
+      "size": 4733213037,
+      "sha256": "f8b6a9e548f733ba62625a0d2adc4b0f4fdb6007ee11d9927f9c1027010fee57",
+      "origin": "WildDet3D, https://huggingface.co/allenai/WildDet3D",
+      "license": "SAM License",
+      "fallback": {
+        "type": "hf",
+        "repo": "allenai/WildDet3D",
+        "file": "wilddet3d_alldata_all_prompt_v1.0.pt"
+      }
+    }
+  ]
+}

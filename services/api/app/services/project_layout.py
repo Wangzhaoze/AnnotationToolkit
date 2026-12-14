@@ -6,10 +6,11 @@ All other services build their paths through this module.
       README.md                     explains this layout (written when a project is opened)
       project.json                  project state: dataset, UI state ("layout": 2)
       calibration/<scene>/          accepted sensor calibration (read-only for the services)
-      checkpoints/<family>/         model weights for the inference worker
       scenes/<scene>/               everything annotated for one scene, see SceneLayout
       cache/<scene>/                rebuildable: points/, radar_maps/, studio_index/
       runtime/                      app_state/, jobs/, logs/ of the running services
+
+Model weights are not part of a project: they are toolkit assets (assets/ in the repository).
 
 Versions, detection runs and snapshots are named by their UTC creation time,
 ``YYYY-MM-DD_HH-MM-SS``; a version adds its kind: ``2026-11-28_17-24-07_tracking``.
@@ -307,10 +308,6 @@ class ProjectLayout:
         return self.root / 'calibration'
 
     @property
-    def checkpoints(self) -> Path:
-        return self.root / 'checkpoints'
-
-    @property
     def runtime(self) -> Path:
         return self.root / 'runtime'
 
@@ -350,7 +347,6 @@ Open this folder as the project in Annotation Studio. Folder and file names with
 ```
 project.json                       project state (dataset, UI) / 项目状态
 calibration/<scene>/               sensor calibration / 传感器标定
-checkpoints/<family>/              model weights for the worker / 模型权重
 scenes/<scene>/
   scene.json                       sequence id, frames, active / previous / base version / 当前、上一个、基础版本
   versions/<time>_<kind>/          one folder per annotation version / 每个标注版本一个文件夹

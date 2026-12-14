@@ -4,7 +4,7 @@ One image encoding is shared across prompts. Masks are real model outputs,
 preserved losslessly; polygons are only a lightweight display representation.
 """
 from pathlib import Path
-import sys,threading,time,gc
+import os,sys,threading,time,gc
 import numpy as np
 from PIL import Image
 from yolo.mask_codec import encode_mask,png_base64,polygons,SEMANTIC_CLASSES
@@ -15,7 +15,7 @@ class Sam3TextEngine:
     def load(self,path):
         if self.model is not None:return
         import torch
-        sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'WildDet3D/third_party/sam3'))
+        sys.path.insert(0,str(Path(os.getenv('WILDDET3D_SOURCE_ROOT',Path(__file__).resolve().parents[1]/'vendor/WildDet3D'))/'third_party/sam3'))
         from sam3.model_builder import build_sam3_image_model
         from sam3.model.sam3_image_processor import Sam3Processor
         if not torch.cuda.is_available():raise RuntimeError('SAM3 segmentation needs the configured CUDA worker')

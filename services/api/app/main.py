@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 # @Time    : 2026-04-15
 # @Author  : Zhaoze Wang
-# @Site    : https://github.com/Wangzhaoze/RadarAnnotationToolkit
+# @Site    : https://github.com/Wangzhaoze/AnnotationToolkit
 # @File    : services/api/app/main.py
 # @IDE     : vscode
 
@@ -23,7 +23,7 @@ from app.routers.projects import router as projects_router
 from app.routers.camera_review import router as camera_review_router
 from app.routers.studio import router as studio_router
 
-logger = logging.getLogger("radar-annotation-toolkit.api")
+logger = logging.getLogger("annotationtoolkit.api")
 
 cors_origins = [
     origin.strip()
@@ -31,7 +31,7 @@ cors_origins = [
     if origin.strip()
 ]
 
-app = FastAPI(title="Radar Annotation Toolkit API", version="0.1.0")
+app = FastAPI(title="AnnotationToolkit API", version="0.1.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=cors_origins or ["http://localhost:3400"],
@@ -49,7 +49,7 @@ app.include_router(studio_router)
 
 @app.get("/")
 def root():
-    return {"message": "Radar Annotation Toolkit API", "version": "0.1.0"}
+    return {"message": "AnnotationToolkit API", "version": "0.1.0"}
 
 
 @app.get("/health")

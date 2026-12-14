@@ -1,0 +1,9 @@
+#!/bin/sh
+# Refuse model weights, build outputs, large files, local-only files and secrets in commits.
+# Enable once per clone:  git config core.hooksPath .githooks
+PY=$(command -v python || command -v python3)
+if [ -z "$PY" ]; then
+  echo "pre-commit: python not found, skipping tools/atk.py check" >&2
+  exit 0
+fi
+exec "$PY" tools/atk.py check --staged

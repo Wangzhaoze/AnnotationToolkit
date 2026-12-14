@@ -78,9 +78,10 @@ class MigrationTest(unittest.TestCase):
             self.assertTrue((root / 'scenes/Scene6/odometry/reports/audit/audit.json').is_file())
             odo = read_odometry(next((root / 'scenes/Scene6/odometry').glob('odometry_*.csv')))
             self.assertEqual(odo['poses'][2, 0, 3], 3.25); self.assertEqual(odo['calibration_sha256'], 'abc')
-            self.assertTrue((root / 'checkpoints/openpcdet/m.pth').is_file()); self.assertTrue((root / 'cache/Scene6/points/x/f.npy').is_file())
+            self.assertFalse((root / 'checkpoints').exists()); self.assertTrue((root / 'cache/Scene6/points/x/f.npy').is_file())
             backup, = root.glob('_legacy_backup_*')
             self.assertTrue((backup / 'annotations' / SID / 'manifest.json').is_file()); self.assertTrue((backup / 'cache/radelft').is_dir())
+            self.assertTrue((backup / 'ckpts/openpcdet/m.pth').is_file()); self.assertIn('assets adopt', text)
             self.assertTrue((root / 'notes').is_dir())  # unknown items stay where they are
             self.assertEqual(json.loads((root / 'project.json').read_text())['layout'], 2); self.assertTrue((root / 'README.md').is_file())
             # The store reads the converted scene: the edits version on top of the tracking version.

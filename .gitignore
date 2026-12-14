@@ -1,24 +1,47 @@
+# AnnotationToolkit: only source code and small configuration are committed.
+# Weights -> assets/ (Hugging Face bucket, python tools/atk.py assets ...)
+# Annotation projects, caches, runtime state -> outside the repository or in local/ (never committed)
+
+# local machine settings and secrets
+.env
+.env.*
+!.env.example
+
+# local workspace: projects, runtime state, caches, datasets
+local/
+storage/
+reports/
+.tmp-test/
+
+# model weights and other assets (only the manifest and its README are committed)
+assets/*
+!assets/manifest.json
+!assets/README.md
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.onnx
+*.npz
+*.npy
+*.part
+# exception: calibration inputs of the dataset plugins (small, referenced by calibration.json)
+!services/datasets/*/calibration/**/*.npz
+
+# build outputs (compiled in the Docker images)
+*.so
+*.pyd
+*.o
+*.egg-info/
+build/
+dist/
 __pycache__/
 *.pyc
 *.pyo
-*.pyd
 .pytest_cache/
-.venv/
-.env
 node_modules/
-dist/
-.DS_Store
-.tmp-test/
-storage/annotations/*
-storage/app_state/*
-storage/cache/
-storage/projects/
-# Generated reports (videos, benchmarks, logs) stay local
-reports/
-!storage/annotations/.gitkeep
+.venv/
 
-services/workers/base/PointNet/*
-services/workers/base/PromptDA/*
-services/workers/base/ckpts/pointnet/
-services/workers/base/ckpts/wilddet3d/
-services/workers/base/ckpts/yolo/sam3.pt
+# OS / editors
+.DS_Store
+Thumbs.db

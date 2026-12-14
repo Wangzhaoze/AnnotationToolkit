@@ -15,7 +15,7 @@ pipeline state, camera review input, run IDs inside frames and the Studio histor
 contain every frame of the scene, otherwise nothing is changed.
 
 ``--apply`` builds the new folders in ``.migration_<time>/`` first, then moves them into place,
-renames ``ckpts`` to ``checkpoints``, moves caches, and finally moves every old item into
+moves caches, and finally moves every old item into
 ``_legacy_backup_<time>/``. Nothing is deleted.
 """
 from __future__ import annotations
@@ -102,7 +102,7 @@ class Migration:
         self.sequences: list[Sequence] = []; self.versions: list[Version] = []
         self.ids: dict[str, str] = {}                     # old run / detection IDs -> new names
         self.copies: list[tuple[Path, Path, bool]] = []   # (source, target relative to the project, rewrite IDs)
-        self.moves: list[tuple[Path, Path]] = []          # big folders moved as they are (checkpoints, caches)
+        self.moves: list[tuple[Path, Path]] = []          # big folders moved as they are (caches)
         self.generated: list[str] = []
         self.odometry: list[tuple[str, Path, str]] = []   # (scene, poses.npz, stamp)
         self.legacy: list[Path] = []; self.untouched: list[str] = []
@@ -314,16 +314,12 @@ class Migration:
                 if item.is_file():
                     self.copies.append((item, Path('runtime') / new / item.relative_to(old), False))
         # big folders: renamed, not copied
-        if (root / 'ckpts').is_dir():
-            if (root / 'checkpoints').exists() and any((root / 'checkpoints').iterdir()):
-                listing = lambda d: {p.relative_to(d).as_posix(): p.stat().st_size for p in d.rglob('*') if p.is_file()}
-                old, new = listing(root / 'ckpts'), listing(root / 'checkpoints')
-                if all(new.get(k) == v for k, v in old.items()):
-                    self.legacy.append(root / 'ckpts')  # a second copy of weights already in checkpoints/
-                else:
-                    self.errors.append('ckpts/ has weights that checkpoints/ does not; merge them into checkpoints/ by hand first')
-            else:
-                self.moves.append((root / 'ckpts', root / 'checkpoints'))
+        # model weights are toolkit assets now (assets/ in the repository), not part of a project
+        for name in ('ckpts', 'checkpoints'):
+            if (root / name).is_dir():
+                self.legacy.append(root / name)
+                self.notes.append(f'{name}/: model weights are not part of a project any more; after converting, move them into '
+                                  f'the toolkit assets with: python tools/atk.py assets adopt <_legacy_backup_...>/{name}')
         for cache_scene in sorted((root / 'cache' / 'radelft').iterdir()) if (root / 'cache' / 'radelft').is_dir() else []:
             for old, new in (('points', 'points'), ('RAMaps', 'radar_maps')):
                 if (cache_scene / old).is_dir():
@@ -331,7 +327,7 @@ class Migration:
         for name in ('radelft', 'studio', 'jobs'):
             if (root / 'cache' / name).exists():
                 self.legacy.append(root / 'cache' / name)
-        handled = {p.name for p in self.legacy} | {'project.json', 'calibration', 'ckpts', 'checkpoints', 'cache', 'runtime', 'scenes', 'README.md'}
+        handled = {p.name for p in self.legacy} | {'project.json', 'calibration', 'cache', 'runtime', 'scenes', 'README.md'}
         self.untouched = sorted(p.name for p in root.iterdir() if p.name not in handled and not p.name.startswith(('_legacy_backup_', '.migration_')))
 
     # -------------------------------------------------------------- checks

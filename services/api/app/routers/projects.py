@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 # @Time    : 2026-04-15
 # @Author  : Zhaoze Wang
-# @Site    : https://github.com/Wangzhaoze/RadarAnnotationToolkit
+# @Site    : https://github.com/Wangzhaoze/AnnotationToolkit
 # @File    : services/api/app/routers/projects.py
 # @IDE     : vscode
 

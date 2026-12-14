@@ -1,4 +1,4 @@
-# <div align="center">**Radar Annotation Toolkit**</div>
+# <div align="center">**AnnotationToolkit**</div>
 
 <p align="center">
     <a href="https://wangzhaoze.github.io/">Zhaoze Wang</a>
@@ -14,7 +14,7 @@
 </div>
 
 </bn>
-Radar Annotation Toolkit is a web-based annotation and automation workspace for multi-sensor perception data. It focuses on fast hybrid 3D bounding box annotation: model-assisted 3D detection and LiDAR tracking label every frame, camera-assisted review flags likely false positives, misses and misfits, and **Annotation Studio** lists every track with its problems so a reviewer fixes them object by object.
+AnnotationToolkit is a web-based annotation and automation workspace for multi-sensor perception data. It focuses on fast hybrid 3D bounding box annotation: model-assisted 3D detection and LiDAR tracking label every frame, camera-assisted review flags likely false positives, misses and misfits, and **Annotation Studio** lists every track with its problems so a reviewer fixes them object by object.
 
 
 ## GUI Overview
@@ -28,39 +28,85 @@ Annotation Studio runs on two synchronized ports, one per monitor.
 
 ## 1. Build And Launch
 
+The repository holds source code and small configuration only. Everything heavy or local stays out of git:
+model weights are **assets** (downloaded with `tools/atk.py` from a private Hugging Face bucket),
+compiled code is built inside the Docker images, and annotation projects stay on your machine.
+
 ### 1.1 Requirements
 
-- Docker and Docker Compose
-- NVIDIA GPU with Docker GPU runtime
-- Prepared dataset folders mounted from the host machine
-- Optional HTTP/HTTPS proxy environment variables if Docker builds need network access
+- Docker with Compose v2, an NVIDIA GPU and Docker GPU support (Docker Desktop with the WSL2 backend, or
+  Docker Engine + NVIDIA Container Toolkit)
+- Python 3.10+ on the host (only the standard library; runs `tools/atk.py`)
+- Hugging Face CLI with read access to the asset bucket: `pip install -U "huggingface_hub[cli]"`, `hf auth login`
+- The raw datasets on the host; optional HTTP/HTTPS proxy variables if builds need them
 
-
-### 1.2 Build Images
-
-```bash
-docker compose build
-```
-
-To rebuild only one service:
+### 1.2 First Setup
 
 ```bash
-docker compose build api
-docker compose build studio studio-edit
-docker compose build worker-base
+git clone https://github.com/Wangzhaoze/AnnotationToolkit
+cd AnnotationToolkit
+git config core.hooksPath .githooks          # pre-commit check: no weights, build outputs or secrets
+python tools/atk.py init --projects-root D:/Datasets/RaDelft/annotation_v1 --dataset-root D:/Datasets/RaDelft \
+                          --bucket wangzhaoze/AnnotationToolkit_Assets
+python tools/atk.py doctor                  # checks Docker, GPU, hf login, .env, assets, disk space
+python tools/atk.py assets pull             # groups from ATK_ASSET_GROUPS (default lidar); -g all for everything
+python tools/atk.py build                   # worker dependency image first (long the first time), then all images
+python tools/atk.py up                      # prints the local and LAN addresses
 ```
 
-### 1.3 Start Services
+`init` writes `.env` (local paths and settings, never committed; template `.env.example`). Without it,
+compose keeps everything inside `./local/`. `build` compiles `docker/worker-deps` (CUDA, Python, PyTorch)
+once and rebuilds it only when its Dockerfile or the requirement files change; set
+`ATK_WORKER_DEPS_IMAGE` to use a prebuilt image instead. `python tools/atk.py down` / `logs` stop the
+services and follow their logs; plain `docker compose ...` works as well.
+
+### 1.3 Repository Layout
+
+```
+apps/studio/                    Annotation Studio (web UI)
+services/api/                   FastAPI backend (project layout, Studio, pipeline, tools/migrate_project_layout)
+services/datasets/<name>/       dataset plugins: adapter, OpenPCDet configs, calibration
+services/workers/base/          inference worker: worker_base/, tracking/, yolo/
+  vendor/                       our maintained versions of OpenPCDet and WildDet3D (source only, see VENDOR.md)
+configs/pipelines/              detection & tracking pipeline settings
+docker/worker-deps/             CUDA/Python dependency layer of the worker image
+assets/manifest.json            model weights: path, group, size, sha256, origin, license
+tools/atk.py                   setup, build, run and asset commands
+scripts/                        maintained scripts; scripts/archive/ holds one-off analyses (not maintained)
+local/                          default local workspace (ignored): projects, runtime state, datasets
+```
+
+### 1.4 Assets (Model Weights)
+
+`assets/manifest.json` lists every weight file with its sha256; the files live in the private bucket
+`hf://buckets/wangzhaoze/AnnotationToolkit_Assets` under the same paths and are downloaded to `assets/`
+(`ATK_ASSETS_ROOT`), which the worker mounts read-only.
+
+| Group | Contents | Size |
+|---|---|---|
+| `lidar` | OpenPCDet: PV-RCNN, SECOND, PointPillars, CenterPoint, VoxelNeXt | 167 MB |
+| `pointnet` | in-view point classifiers | 17 MB |
+| `camera` | YOLO26 detection / segmentation, SAM 3 | 3.4 GB |
+| `wilddet3d` | WildDet3D | 4.5 GB |
 
 ```bash
-docker compose up -d
+python tools/atk.py assets status                 # what is present
+python tools/atk.py assets pull -g camera         # download (to .part, renamed after the sha256 matches)
+python tools/atk.py assets verify                 # re-check the sha256 of local files
+python tools/atk.py assets add my.pth -g lidar --path checkpoints/openpcdet/my.pth --origin "..." --license "..."
+python tools/atk.py assets push                   # upload what the bucket does not have (asks first)
+python tools/atk.py assets adopt <folder>         # move existing local copies in, matched by sha256
 ```
 
-Everything the services write lives in one project folder, `RADELFT_ANNOTATION_ROOT`
-(default `D:/Datasets/RaDelft/annotation_v1`, mounted at `/annotation-v1`; see 1.4). The worker
-reads its weights from `<project>/checkpoints` (override with `WORKER_CKPT_ROOT`) and runtime state
-goes to `<project>/runtime` (override with `TOOLBOX_STATE_ROOT`); set these in your shell
-environment before running `docker compose up -d`.
+A file in the bucket is never replaced: register new weights under a new name so older manifests keep
+working. Commit the updated `assets/manifest.json` together with the code that uses it.
+
+### 1.5 Start Services
+
+`python tools/atk.py up` (or `docker compose up -d`). Everything the services write lives in the
+annotation project folder `RADELFT_ANNOTATION_ROOT` (mounted at `/annotation-v1`; see 1.6), runtime
+state in `<project>/runtime` (override with `TOOLBOX_STATE_ROOT`). Annotation projects are never
+committed: keep them outside the repository or under `local/`.
 
 Open the toolkit:
 
@@ -79,7 +125,7 @@ same sync relay; add `?sync=off` for a standalone window. There is no login: any
 the ports can view and edit the annotations, and the API (:8000) and worker (:8010) are reachable
 too, so only run it on a trusted network (or block those ports in the host firewall).
 
-### 1.4 Project Folder
+### 1.6 Project Folder
 
 Open `/annotation-v1` as the project in the Studio (*Data* → project). Names with a time are UTC,
 `YYYY-MM-DD_HH-MM-SS`; the folder's own `README.md` explains it as well
@@ -89,7 +135,6 @@ Open `/annotation-v1` as the project in the Studio (*Data* → project). Names w
 annotation_v1/
   project.json                        project state (dataset, UI), "layout": 2
   calibration/<scene>/                accepted calibration (read-only for the services)
-  checkpoints/{openpcdet,yolo,wilddet3d,pointnet}/
   scenes/<scene>/
     scene.json                        sequence id, frames, active / previous / base version
     versions/<time>_<kind>/           one folder per annotation version
@@ -116,7 +161,8 @@ a few seconds after the last edit); to load an edited tracklist use *Import CSV*
 
 Projects in the older layout (`annotations/<sequence id>/tracking_runs`, `trk-*` folders,
 `ckpts/`, `odometry/<scene>/lidar_tracking_v1/poses.npz`) are refused when opened; convert them
-once (the first command only prints the plan; every old item is kept in `_legacy_backup_<time>/`):
+once (the first command only prints the plan; every old item is kept in `_legacy_backup_<time>/`;
+weights found in the project are moved in with `python tools/atk.py assets adopt <backup>/ckpts`):
 
 ```bash
 docker compose exec api python -m app.tools.migrate_project_layout /annotation-v1
@@ -140,7 +186,7 @@ made under older calibration/point timing have a different sequence identity.
 For a reproducible example, load RaDelft / Scene6 and inspect LiDAR index 610
 (the timeline shows frame 611 because it counts from one). The project is
 `D:/Datasets/RaDelft/annotation_v1` (`/annotation-v1`); exported results are written to
-`reports/radelft_scene6_v4` (generated locally, not versioned). Run `python scripts/radelft_v4_demo.py --frame 610`
+`reports/radelft_scene6_v4` (generated locally, not versioned). Run `python scripts/archive/radelft_v4_demo.py --frame 610`
 after opening/loading the sequence to reproduce the real PV-RCNN inference and
 camera overlay. Detections are proposals, not reviewed ground truth.
 
@@ -153,9 +199,8 @@ docker compose run --rm --no-deps api python -m unittest discover -s tests -v
 The current complete Scene6 baseline is managed in
 `D:/Datasets/RaDelft/annotation_v1` (open its `index.html`). This directory is the
 editable Toolbox project, with all 2793 frame records, frozen exports, accepted
-calibration, navigation audit, code snapshots, installed weights and derived
-point caches. `start_toolbox.ps1` starts its archived code and opens the project.
-The active deployment mounts that directory's calibration and checkpoints;
+calibration, navigation audit and derived point caches.
+The active deployment mounts that directory's calibration (`RADELFT_CALIBRATION_ROOT`);
 `TOOLBOX_STATE_ROOT` (default `<project>/runtime`) stores runtime state within the bundle. Raw Scene6 remains
 read-only at its existing location. PV-RCNN proposals use score >=0.3 and the
 frontal KITTI input ROI x=[0,70.4], y=[-40,40], z=[-3,1] metres. They are unreviewed
